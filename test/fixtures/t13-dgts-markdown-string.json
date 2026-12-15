@@ -1,0 +1,16 @@
+{
+  "id": "task_research",
+  "kind": "research",
+  "status": "completed",
+  "billing": {
+    "status": "pending"
+  },
+  "result": {
+    "report": {
+      "schema_version": 1,
+      "title": "Synthetic report",
+      "content": "# Synthetic report\n\nSynthetic report body",
+      "sources": []
+    }
+  }
+}

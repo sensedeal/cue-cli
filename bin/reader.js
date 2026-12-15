@@ -1,0 +1,244 @@
+import { randomUUID } from 'node:crypto';
+import { parseArgs, stripVTControlCharacters } from 'node:util';
+
+import { failure, isTaskId, pollTaskSnapshot, requestTaskSnapshot, taskProgressReporter } from './api.js';
+import { isDeviceKey, taskCredential } from './credentials.js';
+import { addTaskCredits, isCreditAmount } from './credit.js';
+import { checkLocalSource, requestUploadReference, sameLocalSource } from './reader-local.js';
+import { findReaderOperation, rememberReaderOperation } from './reader-recovery.js';
+
+const usage = `Usage:
+  cue reader <URL> [--detail <level>] [--no-wait] [--json]
+  cue reader <PATH> [--detail <level>] [--json]
+  cue reader --task <ID> [--no-wait] [--json]
+
+Options:
+  -h, --help        Show this help.
+  --detail <level>  Request text, grounded, or layout where available. Default: text.
+  --no-wait         Return a URL submission or task query snapshot immediately.
+  --json            Write one JSON object to stdout.`;
+
+const levels = ['text', 'grounded', 'layout'];
+const errors = ['failed', 'canceled', 'expired'];
+const activeStatuses = ['preparing', 'running'];
+
+function validUrl(input) {
+  if (typeof input !== 'string' || !/^https?:\/\//i.test(input) || /\s/.test(input)) return false;
+  try {
+    const url = new URL(input);
+    return url.hostname && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+function validSnapshot(snapshot, task) {
+  if (snapshot?.kind !== 'reader' || !isTaskId(snapshot.id) || (task && snapshot.id !== task)) return false;
+  if (snapshot.status === 'completed') {
+    const { detail, media_type: mediaType, text, artifact, grounding, availability } = snapshot.result ?? {};
+    if (availability === 'expired') return true;
+    const hasText = typeof text === 'string';
+    const hasArtifact = artifact?.media_type === mediaType && validUrl(artifact?.url);
+    return levels.includes(detail) && typeof mediaType === 'string' && hasText !== Boolean(hasArtifact)
+      && (detail === 'text' || (grounding !== null && typeof grounding === 'object'));
+  }
+  if (snapshot.status === 'failed') {
+    return typeof snapshot.error?.code === 'string' && typeof snapshot.error.message === 'string'
+      && typeof snapshot.error.retryable === 'boolean';
+  }
+  return ['preparing', 'running', 'canceled', 'expired'].includes(snapshot.status);
+}
+
+function requestFailure(json, response, task, local) {
+  if (response.status === 401 || response.status === 403) {
+    return failure(json, 3, 'invalid_credentials', 'Cue credentials are invalid or have insufficient access.');
+  }
+  if (response.status === 402) return failure(json, 1, 'insufficient_credits', 'There are not enough Cue credits to parse this source.');
+  if (response.status === 404 && task) return failure(json, 1, 'task_not_found', 'Cue task not found.');
+  if (response.status === 409) return failure(json, 1, 'idempotency_conflict', 'Cue already received a different request under this submission key.');
+  if (response.status === 410 && local) return failure(json, 1, 'reader_upload_expired', 'The local upload reference expired. Cue kept the original submission recovery state.');
+  if (response.status === 422) return failure(json, 2, 'invalid_input', 'Cue could not accept this ' + (local ? 'file reference' : 'URL') + ' and detail level.');
+  const retryable = [408, 429].includes(response.status) || response.status >= 500;
+  const resume = task ? ' Check the original task with cue reader --task ' + task + '.' : ' Repeat the same command to check your submission.';
+  return failure(json, 1, response.invalid ? 'invalid_response' : 'unavailable', 'Cue Reader is unavailable.' + resume, retryable);
+}
+
+function terminalText(value) {
+  return stripVTControlCharacters(value).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '');
+}
+
+function appendCredits(lines, { billing, balance }) {
+  if (billing?.status === 'settled') lines.push('', 'Credits charged: ' + billing.credits_charged);
+  else if (billing) lines.push('', 'Credits: ' + billing.status);
+  if (balance?.status === 'available') lines.push('Available credits: ' + balance.balance);
+  else if (balance) lines.push('Credit balance is unavailable.');
+}
+
+function render(snapshot, json) {
+  const exitCode = errors.includes(snapshot.status) ? 1 : 0;
+  if (json) return { exitCode, stdout: JSON.stringify(snapshot) };
+  if (exitCode) {
+    const lines = [snapshot.error?.message ?? 'Reader task is ' + snapshot.status + '.'];
+    if (snapshot.billing?.status === 'settled' && isCreditAmount(snapshot.billing.credits_charged)) appendCredits(lines, snapshot);
+    return { exitCode, stderr: terminalText(lines.join('\n')) };
+  }
+  if (snapshot.status !== 'completed') {
+    return { exitCode, stdout: 'Reader task ' + snapshot.id + ' is ' + snapshot.status
+      + '. Resume with cue reader --task ' + snapshot.id };
+  }
+  const { text, artifact, availability } = snapshot.result;
+  const lines = [availability === 'expired' ? 'The parsed result delivery window has expired.' : text ?? 'Parsed result: ' + artifact.url];
+  appendCredits(lines, snapshot);
+  return { exitCode, stdout: terminalText(lines.join('\n')) };
+}
+
+function localFailure(snapshot, json, code, message, retryable = true) {
+  const error = { code, message: 'Reader task ' + snapshot.id + ' was accepted. ' + message, retryable };
+  return json ? { exitCode: 1, stdout: JSON.stringify({ ...snapshot, error }) } : { exitCode: 1, stderr: error.message };
+}
+
+function renderLocalResult(snapshot, result, json) {
+  const completed = { ...snapshot, status: 'completed', result };
+  if (!validSnapshot(completed)) throw new Error('Invalid local result.');
+  const output = render(completed, json);
+  if (!json) {
+    output.stdout = 'Reader task ' + snapshot.id + ' completed.\n\n' + output.stdout;
+    if (result.delivery_status === 'cleanup_pending') output.stderr = 'Reader returned the result. Bridge cleanup is still pending.';
+  }
+  return output;
+}
+
+export async function runReader(args, {
+  apiKey, loadCredential, authorize, reserveSubmission, onProgress, onLocalReaderAccepted, fetch: request = globalThis.fetch,
+  waitMs = 60000, pollIntervalMs = 1000, cwd, env = process.env, confirmLocalFile, parseLocalFile, resumeLocalOperation,
+} = {}) {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args, allowPositionals: true,
+      options: { help: { type: 'boolean', short: 'h' }, json: { type: 'boolean' }, detail: { type: 'string' },
+        'no-wait': { type: 'boolean' }, task: { type: 'string' } },
+    });
+  } catch {
+    return failure(args.includes('--json'), 2, 'invalid_arguments', 'Invalid options. Run cue reader --help.');
+  }
+  const { values: { help, json, detail, 'no-wait': noWait, task }, positionals } = parsed;
+  if (help) return { exitCode: 0, stdout: usage };
+  const [source] = positionals;
+  const valid = task === undefined
+    ? positionals.length === 1 && source.trim() && (detail === undefined || levels.includes(detail))
+    : isTaskId(task) && positionals.length === 0 && detail === undefined;
+  if (!valid) return failure(json, 2, 'invalid_arguments', 'Enter one URL, one local path, or a task ID. Run cue reader --help.');
+  const isLocal = !task && !/^https?:/i.test(source);
+  if (!task && !isLocal && !validUrl(source)) return failure(json, 2, 'invalid_url', 'Enter an HTTP(S) URL without embedded credentials.');
+  if (isLocal && noWait) return failure(json, 2, 'local_handoff_unavailable', 'Local files require a foreground Reader session. Run without --no-wait.');
+  let parse = parseLocalFile;
+  const file = isLocal ? await checkLocalSource(source, {
+    cwd, json, confirmLocalFile,
+    prepareParse: parse ? undefined : async () => {
+      const bridge = await import('./reader-bridge.js');
+      await bridge.requireFileIdentitySupport();
+      parse = bridge.parseLocalFile;
+    },
+  }) : undefined;
+  if (file?.exitCode) return file;
+
+  const credential = await taskCredential({ apiKey, loadCredential, authorize: task ? undefined : authorize, json, noWait, deviceOnly: isLocal });
+  if (credential.result) return credential.result;
+  if (credential.error) return failure(json, 3, credential.error.code, credential.error.message);
+  const key = credential.apiKey;
+  if (isLocal && !isDeviceKey(key)) {
+    return failure(json, 3, 'device_credentials_required', 'Use Cue device authorization to parse a local file.');
+  }
+  const send = options => requestTaskSnapshot(request, key, validSnapshot, options);
+  const localDetail = detail ?? 'text';
+  let input = task || isLocal ? undefined : { source: { url: source }, ...(detail && detail !== 'text' ? { detail } : {}) };
+  let reservation;
+  if (!task && reserveSubmission) {
+    try {
+      const query = isLocal ? ['local', file.path, file.identity, localDetail] : input;
+      reservation = await reserveSubmission({ apiKey: key, query: JSON.stringify(query), kind: 'reader' });
+    } catch {
+      return failure(json, 1, 'submission_state_unavailable', 'Reader stopped before submission because Cue could not save the recovery state.', true);
+    }
+  }
+  const idempotencyKey = task ? undefined : reservation?.idempotencyKey ?? randomUUID();
+  let uploadRef;
+  if (isLocal) {
+    if (!(await sameLocalSource(file))) {
+      return failure(json, 2, 'local_file_changed', 'The approved file changed before registration.');
+    }
+    const reference = await requestUploadReference(request, key, idempotencyKey, file.metadata);
+    if (!reference.uploadRef) return requestFailure(json, reference, undefined, true);
+    uploadRef = reference.uploadRef;
+    input = { upload_ref: uploadRef, detail: localDetail };
+  }
+  const accepted = await send(task ? { task } : {
+    body: { kind: 'reader', input }, idempotencyKey,
+  });
+  if (!accepted.snapshot) return requestFailure(json, accepted, task, isLocal);
+  const delivered = result => ({ ...result, confirmDelivery: reservation?.confirmDelivery });
+  if (noWait) return delivered(render(accepted.snapshot, json));
+  const { snapshot: initialSnapshot } = accepted;
+  if (task && isDeviceKey(key) && activeStatuses.includes(initialSnapshot.status)) {
+    const binding = await findReaderOperation(key, task, env);
+    if (binding) {
+      try {
+        const resume = resumeLocalOperation ?? (await import('./reader-bridge.js')).resumeLocalOperation;
+        taskProgressReporter(json ? undefined : onProgress)?.(initialSnapshot);
+        const onDiscoveredOperation = operationId => rememberReaderOperation(key, env, { ...binding, operationId });
+        return renderLocalResult(initialSnapshot, await resume({ ...binding, waitMs, onDiscoveredOperation }), json);
+      } catch (error) {
+        if (error?.code === 'local_operation_not_confirmed') {
+          return localFailure(initialSnapshot, json, error.code, 'The original Bridge operation is awaiting confirmation. Run cue reader --task ' + task + ' to check again.');
+        }
+        if (error?.code === 'local_resume_bridge_unsupported') {
+          return localFailure(initialSnapshot, json, error.code, 'Use a Cue CLI release whose bundled Reader Bridge supports recovery before the first response, then retry this task.');
+        }
+        if (error?.code === 'local_operation_expired' || error?.code === 'local_operation_canceled') {
+          const status = error.code === 'local_operation_expired' ? 'expired' : 'canceled';
+          return localFailure(initialSnapshot, json, error.code, 'The original Bridge operation ' + status + '.', false);
+        }
+        return localFailure(initialSnapshot, json, 'local_resume_unavailable', 'The original Bridge operation could not deliver a result.');
+      }
+    }
+  }
+  if (isLocal) {
+    const { snapshot } = accepted;
+    if (!activeStatuses.includes(snapshot.status)) return delivered(render(snapshot, json));
+    if (!(await sameLocalSource(file))) {
+      return localFailure(snapshot, json, 'local_file_changed', 'The approved file changed before parsing began.');
+    }
+    let savedBinding = false;
+    try {
+      taskProgressReporter(json ? undefined : onProgress)?.(snapshot);
+      const onOperation = async operation => {
+        await rememberReaderOperation(key, env, { ...operation, taskId: snapshot.id, uploadRef, detail: localDetail });
+        if (!savedBinding) {
+          savedBinding = true;
+          if (!json) onLocalReaderAccepted?.(snapshot.id);
+        }
+      };
+      const result = await parse({ ...file, uploadRef, detail: localDetail, apiKey: key, waitMs, onOperation });
+      const output = renderLocalResult(snapshot, result, json);
+      return result.delivery_status === 'cleanup_pending' ? output : delivered(output);
+    } catch (error) {
+      if (error?.code === 'local_file_changed') {
+        return localFailure(snapshot, json, 'local_file_changed', 'The approved file changed before parsing began. Select the current file to approve it again.', false);
+      }
+      if (error?.code === 'local_recovery_unavailable') {
+        return localFailure(snapshot, json, 'local_recovery_unavailable', 'The local Reader recovery record could not be saved.');
+      }
+      const resume = savedBinding ? ' Run cue reader --task ' + snapshot.id + ' to resume.' : ' Repeat the same command to retry the original submission.';
+      return localFailure(snapshot, json, 'local_parse_unavailable', 'The local Bridge did not deliver a result.' + resume);
+    }
+  }
+
+  const current = await pollTaskSnapshot(send, accepted.snapshot, {
+    waitMs, pollIntervalMs, reportProgress: taskProgressReporter(json ? undefined : onProgress),
+  });
+  if (!current.snapshot) return delivered(requestFailure(json, current, accepted.snapshot.id));
+  let { snapshot } = current;
+  if (snapshot.status === 'completed') snapshot = await addTaskCredits(snapshot, request, key);
+  return delivered(render(snapshot, json));
+}

@@ -1,0 +1,59 @@
+{
+  "base_path": "/api/v1/cue/research/schedules",
+  "list": {
+    "items": [
+      {
+        "schedule_id": "existing_news_01",
+        "kind": "single",
+        "name": "投顾早报",
+        "timezone": "Asia/Shanghai",
+        "is_active": true,
+        "revision": "existing-v1",
+        "next_run_at": "2026-12-04T00:00:00Z"
+      },
+      {
+        "schedule_id": "schedule_0123456789abcdef0123456789abcdef",
+        "kind": "group",
+        "name": "分组投顾早报",
+        "timezone": "Asia/Shanghai",
+        "is_active": true,
+        "revision": "group-v1",
+        "next_run_at": "2026-12-04T00:00:00Z",
+        "items": [
+          {"ref": "steady", "label": "稳健型", "is_active": true, "effective_is_active": true},
+          {"ref": "tech", "label": "科技主题", "is_active": false, "effective_is_active": false}
+        ]
+      }
+    ],
+    "next_cursor": null
+  },
+  "legacy_runs": {
+    "items": [
+      {
+        "status": "completed",
+        "scheduled_for": "2026-12-03T00:00:00Z",
+        "conversation_id": "conversation_legacy_fixture",
+        "reports": [{"format": "link", "title": "投顾早报", "url": "/report/conversation_legacy_fixture"}]
+      }
+    ],
+    "next_cursor": null
+  },
+  "group_runs": {
+    "items": [
+      {
+        "status": "completed",
+        "scheduled_for": "2026-12-03T00:00:00Z",
+        "batch_id": "batch_0123456789abcdef0123456789abcdef",
+        "reports": [
+          {"format": "json", "ref": "steady", "title": "稳健型早报", "task_id": "task_research_fixture"}
+        ]
+      }
+    ],
+    "next_cursor": null
+  },
+  "pause_legacy": {"is_active": false, "expected_revision": "existing-v1"},
+  "resume_legacy": {"is_active": true, "expected_revision": "existing-v2"},
+  "pause_group": {"is_active": false, "expected_revision": "group-v1"},
+  "resume_group": {"is_active": true, "expected_revision": "group-v2"},
+  "conflict": {"error": {"code": "schedule_revision_conflict", "message": "Reload the schedule.", "retryable": false}}
+}
