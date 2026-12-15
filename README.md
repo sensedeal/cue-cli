@@ -1,27 +1,29 @@
 # Cue CLI
 
-在终端使用 [Cue](https://cuecue.cn) 搜索数据、生成研究报告，以及解析网页和本地文件。
+**[English](README.md) · [中文](README.zh-CN.md)**
 
-## 安装与升级
+Use [Cue](https://cuecue.cn) in your terminal to search for data, generate research reports, and parse web pages and local files.
 
-需要 Node.js 20.12 或更高版本。2.0.0 在 npm 可用后，用同一条命令全局安装或覆盖升级 1.1.0：
+## Install or upgrade
+
+Requires Node.js 20.12 or later. Once version 2.0.0 is available on npm, use the same command for a first-time global install or an upgrade from 1.1.0:
 
 ```sh
 npm install --global @cueai/cue-cli@2.0.0
 cue --version
 ```
 
-## 登录
+## Sign in
 
-运行 `cue login`，按终端提示扫描二维码或打开链接，完成设备授权。发起新的搜索、研究或 Reader 任务时，如果需要设备授权，CLI 也会自动发起登录。
+Run `cue login`, then scan the QR code or open the link in your terminal to authorize your device. If a new search, research, or content parsing task requires authorization, the CLI starts the sign-in flow automatically.
 
-## 常用场景
+## Common use cases
 
-- **搜索** · `cue search "最近一周有哪些 A 股公司发布了业绩预告？"`，快速查找数据并获取答案。
-- **研究** · `cue research "比较近两年中国储能行业的公开报告"`，先查看研究计划，确认后生成带来源的报告。付费研究需要确认。
-- **阅读** · `cue reader https://cuecue.cn` 解析网页，`cue reader ./notes.pdf` 解析本地文件。CLI 安装时会一并安装 Omni Reader Bridge，供本地文件解析使用。
+- **Search** · `cue search "Which A-share companies released earnings forecasts in the past week?"` finds relevant data and returns a quick answer.
+- **Research** · `cue research "Compare public reports on China's energy storage industry from the past two years"` shows a research plan, then generates a report with sources after confirmation. Paid research requires confirmation.
+- **Parse content** · `cue reader https://cuecue.cn` parses a web page, and `cue reader ./notes.pdf` parses a local file. Installing Cue CLI also installs Omni Reader Bridge for local file parsing.
 
-## 命令帮助
+## Command help
 
 ```sh
 cue --help
