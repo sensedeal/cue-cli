@@ -1,0 +1,125 @@
+import { parseArgs } from 'node:util';
+
+import { apiBase, failure } from './api.js';
+import { commandCredential } from './credentials.js';
+
+const usage = `Usage:
+  cue credit [--json]
+  cue credit usage --task <ID> [--json]
+
+Options:
+  -h, --help  Show this help.
+  --json      Write one JSON object to stdout.`;
+
+const decimal = /^[0-9]+(?:\.[0-9]+)?(?![\s\S])/;
+
+export function isCreditAmount(value) {
+  return typeof value === 'string' && decimal.test(value);
+}
+
+function formatBalance(data) {
+  const { balance, pools, as_of: asOf, scope } = data ?? {};
+  const subscription = pools?.subscription?.balance;
+  const permanent = pools?.permanent?.balance;
+  const readAt = typeof asOf === 'string' ? Date.parse(asOf) : Number.NaN;
+
+  if (![balance, subscription, permanent].every(isCreditAmount) || !Number.isFinite(readAt)) {
+    return undefined;
+  }
+
+  return [
+    `Available credits: ${balance}${scope === 'shared' ? ' (shared wallet)' : ''}`,
+    `Subscription: ${subscription}`,
+    `Permanent: ${permanent}`,
+    `As of: ${new Date(readAt).toISOString()}`,
+  ].join('\n');
+}
+
+function formatBilling(data, taskId) {
+  if (data?.task_id !== taskId || !['search', 'research', 'reader'].includes(data.kind)) {
+    return undefined;
+  }
+  const { status, credits_charged: charged } = data.billing ?? {};
+  if (status === 'settled' && isCreditAmount(charged)) {
+    return `Credits charged: ${charged}`;
+  }
+  if (['pending', 'unavailable'].includes(status) && charged === undefined) {
+    return `Credits: ${status}`;
+  }
+  return undefined;
+}
+
+export async function addTaskCredits(snapshot, request, apiKey) {
+  const creditOptions = { fetch: request, apiKey };
+  const [billing, balance] = await Promise.all([
+    snapshot.billing?.status === 'settled' ? undefined
+      : runCredit(['usage', '--task', snapshot.id, '--json'], creditOptions),
+    runCredit(['--json'], creditOptions),
+  ]);
+  return {
+    ...snapshot,
+    billing: billing?.exitCode === 0 ? JSON.parse(billing.stdout).billing : snapshot.billing ?? { status: 'unavailable' },
+    balance: balance.exitCode === 0 ? { ...JSON.parse(balance.stdout), status: 'available' } : { status: 'unavailable' },
+  };
+}
+
+export async function runCredit(args, { apiKey, loadCredential, fetch: request = globalThis.fetch } = {}) {
+  let options;
+  try {
+    options = parseArgs({
+      args,
+      allowPositionals: true,
+      options: {
+        help: { type: 'boolean', short: 'h' },
+        json: { type: 'boolean' },
+        task: { type: 'string' },
+      },
+    });
+  } catch {
+    return failure(args.includes('--json'), 2, 'invalid_arguments', 'Invalid options. Run cue credit --help.');
+  }
+
+  const { values: { help, json, task }, positionals } = options;
+  if (help) {
+    return { exitCode: 0, stdout: usage };
+  }
+
+  const balance = positionals.length === 0 && task === undefined;
+  const billing = positionals.length === 1 && positionals[0] === 'usage'
+    && task?.trim() && !['.', '..'].includes(task);
+  if (!balance && !billing) {
+    return failure(json, 2, 'invalid_arguments', 'Invalid credit usage. Run cue credit --help.');
+  }
+  const credential = await commandCredential(apiKey, loadCredential);
+  if (credential.error) {
+    return failure(json, 3, credential.error.code, credential.error.message);
+  }
+
+  try {
+    const path = balance ? 'credits/balance' : `tasks/${encodeURIComponent(task)}/billing`;
+    const response = await request(new URL(path, apiBase), {
+      method: 'GET',
+      headers: { accept: 'application/json', authorization: `Bearer ${credential.apiKey}` },
+      redirect: 'error',
+      signal: AbortSignal.timeout(15000),
+    });
+    if (response.status === 401 || response.status === 403) {
+      return failure(json, 3, 'invalid_credentials', 'Cue credentials are invalid or have insufficient access.');
+    }
+    if (billing && response.status === 404) {
+      return failure(json, 1, 'task_not_found', 'Cue task not found.');
+    }
+    if (!response.ok) {
+      return failure(json, 1, 'unavailable', 'Cue credits are unavailable.', response.status === 429 || response.status >= 500);
+    }
+
+    const data = await response.json().catch(() => undefined);
+    const display = balance ? formatBalance(data) : formatBilling(data, task);
+    if (display === undefined) {
+      return failure(json, 1, 'invalid_response', 'Cue returned an invalid credit response.');
+    }
+    return { exitCode: 0, stdout: json ? JSON.stringify(data) : display, stderr: '' };
+  } catch {
+    return failure(json, 1, 'unavailable', 'Cue credits are unavailable.', true);
+  }
+}

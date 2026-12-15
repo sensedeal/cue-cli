@@ -1,0 +1,193 @@
+import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { parseArgs } from 'node:util';
+
+import { apiBase, failure, isTaskId, taskProgressReporter } from './api.js';
+import { taskCredential } from './credentials.js';
+import { addTaskCredits } from './credit.js';
+import { sentinelAfterDelivery } from './sentinel-handoff.js';
+
+const usage = `Usage:
+  cue search <question> [--no-wait] [--json]
+  cue search --task <ID> [--no-wait] [--json]
+
+Options:
+  -h, --help  Show this help.
+  --no-wait   Return the current task snapshot immediately.
+  --json      Write one JSON object to stdout.
+
+Repeat the same command to recover a submission whose response was lost.`;
+
+const activeStatuses = ['preparing', 'running'];
+
+function isSnapshot(snapshot, expectedId) {
+  if (snapshot?.kind !== 'search' || !isTaskId(snapshot.id) || (expectedId && snapshot.id !== expectedId)) {
+    return false;
+  }
+  if (snapshot.status === 'completed') {
+    const result = snapshot.result ?? {};
+    if (Object.hasOwn(result, 'type') && result.type !== 'answer') return false;
+    const { answer, sources, outcome, missing } = result;
+    return typeof answer === 'string' && ['answered', 'partial', 'no_data'].includes(outcome)
+      && Array.isArray(sources) && sources.every(source => typeof source?.title === 'string')
+      && (missing === undefined || (Array.isArray(missing) && missing.every(item => typeof item === 'string')));
+  }
+  if (snapshot.status === 'failed') {
+    const { code, message, retryable } = snapshot.error ?? {};
+    return typeof code === 'string' && typeof message === 'string' && typeof retryable === 'boolean';
+  }
+  return activeStatuses.includes(snapshot.status);
+}
+
+async function requestTask(request, apiKey, { task, query, idempotencyKey, timeoutMs = 15000 }) {
+  const headers = { accept: 'application/json', authorization: `Bearer ${apiKey}` };
+  const options = {
+    method: task ? 'GET' : 'POST',
+    headers,
+    redirect: 'error',
+    signal: AbortSignal.timeout(timeoutMs),
+  };
+  if (!task) {
+    headers['content-type'] = 'application/json';
+    headers['idempotency-key'] = idempotencyKey;
+    options.body = JSON.stringify({ kind: 'search', input: { query } });
+  }
+  const path = task ? `tasks/${encodeURIComponent(task)}` : 'tasks';
+  try {
+    const response = await request(new URL(path, apiBase), options);
+    if (response.status === 401 || response.status === 403) {
+      return { exitCode: 3, code: 'invalid_credentials', message: 'Cue credentials are invalid or have insufficient access.' };
+    }
+    if (task && response.status === 404) {
+      return { exitCode: 1, code: 'task_not_found', message: 'Cue task not found.' };
+    }
+    if (!task && response.status === 402) {
+      return { exitCode: 1, code: 'insufficient_credits', message: 'There are not enough Cue credits to start this Search.' };
+    }
+    if (!task && response.status === 409) {
+      return { exitCode: 1, code: 'idempotency_conflict', message: 'Cue already received a different request under this submission key.' };
+    }
+    if (!task && response.status === 422) {
+      const data = await response.json().catch(() => undefined);
+      if (data?.error?.code === 'clarification_required' && typeof data.error.message === 'string') {
+        return { exitCode: 2, code: 'clarification_required', message: data.error.message.replaceAll(apiKey, '[redacted]') };
+      }
+      return { exitCode: 2, code: 'invalid_input', message: 'Cue could not accept this question.' };
+    }
+    if (!response.ok) {
+      const uncertain = response.status === 408 || response.status >= 500;
+      return {
+        exitCode: 1,
+        code: 'unavailable',
+        message: 'Cue Search is unavailable.',
+        retryable: response.status === 429 || uncertain,
+        retrySubmission: !task && uncertain && !response.headers.has('retry-after'),
+      };
+    }
+    const snapshot = await response.json().catch(() => undefined);
+    if (!isSnapshot(snapshot, task)) {
+      const resume = task ? ` Check the original task with cue search --task ${task}.` : '';
+      return { exitCode: 1, code: 'invalid_response', message: 'Cue returned an invalid Search response.' + resume };
+    }
+    return { snapshot };
+  } catch {
+    return { exitCode: 1, code: 'unavailable', message: 'Cue Search is unavailable.', retryable: true, retrySubmission: !task };
+  }
+}
+
+function showSnapshot(snapshot, json) {
+  const exitCode = snapshot.status === 'failed' ? 1 : 0;
+  if (json) return { exitCode, stdout: JSON.stringify(snapshot) };
+  if (exitCode) return { exitCode, stderr: snapshot.error.message };
+  if (!snapshot.result) {
+    return { exitCode, stdout: `Search task ${snapshot.id} is ${snapshot.status}. Resume with cue search --task ${snapshot.id}` };
+  }
+
+  const { answer, sources, missing } = snapshot.result;
+  const lines = [answer];
+  if (sources.length) lines.push('', 'Sources', ...sources.map(source => `- ${source.title}${source.url ? ` (${source.url})` : ''}`));
+  if (missing?.length) lines.push('', 'Missing information', ...missing.map(item => `- ${item}`));
+  if (snapshot.billing?.status === 'settled') lines.push('', `Credits charged: ${snapshot.billing.credits_charged}`);
+  else if (snapshot.billing) lines.push('', `Credits: ${snapshot.billing.status}`);
+  if (snapshot.balance?.status === 'available') lines.push(`Available credits: ${snapshot.balance.balance}`);
+  else if (snapshot.balance) lines.push('Credit balance is unavailable.');
+  return { exitCode, stdout: lines.join('\n') };
+}
+
+export async function runSearch(args, {
+  apiKey, loadCredential, authorize, reserveSubmission, onProgress, terminalResult, fetch: request = globalThis.fetch,
+  waitMs = 60000, pollIntervalMs = 1000,
+} = {}) {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args,
+      allowPositionals: true,
+      options: {
+        help: { type: 'boolean', short: 'h' },
+        json: { type: 'boolean' },
+        'no-wait': { type: 'boolean' },
+        task: { type: 'string' },
+      },
+    });
+  } catch {
+    return failure(args.includes('--json'), 2, 'invalid_arguments', 'Invalid options. Run cue search --help.');
+  }
+
+  const { values: { help, json, 'no-wait': noWait, task }, positionals } = parsed;
+  if (help) return { exitCode: 0, stdout: usage };
+  const query = positionals[0];
+  const valid = task === undefined
+    ? positionals.length === 1 && query.trim() && Buffer.byteLength(query) <= 65535
+    : isTaskId(task) && positionals.length === 0;
+  if (!valid) return failure(json, 2, 'invalid_arguments', 'Enter one Search question or a task ID. Run cue search --help.');
+
+  const credential = await taskCredential({ apiKey, loadCredential, authorize, json, noWait });
+  if (credential.result) return credential.result;
+  if (credential.error) return failure(json, 3, credential.error.code, credential.error.message);
+  const { apiKey: key } = credential;
+
+  let reservation;
+  if (!task && reserveSubmission) {
+    try {
+      reservation = await reserveSubmission({ apiKey: key, query });
+    } catch {
+      return failure(json, 1, 'submission_state_unavailable', 'Search stopped before submission because Cue could not save the recovery state.', true);
+    }
+  }
+  const submission = { task, query, idempotencyKey: task ? undefined : reservation?.idempotencyKey ?? randomUUID() };
+  let submitted = await requestTask(request, key, submission);
+  if (submitted.retrySubmission) {
+    await delay(250);
+    submitted = await requestTask(request, key, submission);
+  }
+  if (!submitted.snapshot) return failure(json, submitted.exitCode, submitted.code, submitted.message, submitted.retryable);
+  let { snapshot } = submitted;
+  const delivered = () => {
+    const lookup = sentinelAfterDelivery(snapshot, { enabled: terminalResult && !json, request, key });
+    return {
+      ...showSnapshot(snapshot, json), confirmDelivery: reservation?.confirmDelivery,
+      ...(lookup && { sentinelLink: lookup }),
+    };
+  };
+  if (noWait) return delivered();
+
+  const reportProgress = taskProgressReporter(json ? undefined : onProgress);
+  reportProgress?.(snapshot);
+  const deadline = performance.now() + waitMs;
+  while (activeStatuses.includes(snapshot.status) && deadline - performance.now() > pollIntervalMs) {
+    await delay(pollIntervalMs);
+    const timeoutMs = Math.min(15000, Math.floor(deadline - performance.now()));
+    if (timeoutMs <= 0) break;
+    const current = await requestTask(request, key, { task: snapshot.id, timeoutMs });
+    if (current.snapshot) {
+      snapshot = current.snapshot;
+      reportProgress?.(snapshot);
+    } else if (!current.retryable) {
+      return failure(json, current.exitCode, current.code, current.message);
+    }
+  }
+
+  if (snapshot.status === 'completed') snapshot = await addTaskCredits(snapshot, request, key);
+  return delivered();
+}

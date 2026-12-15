@@ -1,0 +1,238 @@
+import { createHash } from 'node:crypto';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { getDefaultEnvironment, StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+
+import { sameLocalSource } from './reader-local.js';
+import { isReaderOperationId } from './reader-recovery.js';
+
+const maxResultBytes = 64 * 1024 * 1024;
+const sourceChangedErrors = ['SOURCE_CHANGED_DURING_SUBMISSION', 'FILE_CHANGED_DURING_OPEN', 'FILE_NOT_FOUND'];
+
+async function readArtifact(call, resultId, expectedBytes, cursor, part) {
+  if (typeof resultId !== 'string' || !Number.isSafeInteger(expectedBytes)
+    || expectedBytes < 0 || expectedBytes > maxResultBytes || (part && (typeof cursor !== 'string' || !cursor))) {
+    throw new Error('Invalid Bridge result reference.');
+  }
+  const chunks = [];
+  let bytes = 0;
+  do {
+    const page = await call('read_result', { result_id: resultId, cursor });
+    const chunk = page.result;
+    if (page.status !== 'completed' || chunk?.result_id !== resultId || chunk.part !== part
+      || chunk.result_bytes !== expectedBytes || typeof chunk.text !== 'string'
+      || (part && chunk.offset !== bytes)) {
+      throw new Error('Invalid Bridge result chunk.');
+    }
+    chunks.push(chunk.text);
+    bytes += Buffer.byteLength(chunk.text);
+    const next = chunk.next_cursor;
+    if (bytes > expectedBytes || (next !== undefined
+      && (typeof next !== 'string' || !next || next === cursor || !chunk.text))) {
+      throw new Error('Invalid Bridge result cursor.');
+    }
+    cursor = next;
+  } while (cursor !== undefined);
+  if (bytes !== expectedBytes) throw new Error('Incomplete Bridge result.');
+  return chunks.join('');
+}
+
+async function readerResult(call, result, detail) {
+  const output = { detail, media_type: 'text/markdown' };
+  if (detail === 'text') {
+    if (result?.kind === 'inline' && typeof result.text === 'string') return { ...output, text: result.text };
+    if (result?.kind === 'artifact') {
+      // The parse cursor resumes after the preview. Read from byte zero for CLI output.
+      const text = await readArtifact(call, result.result_id, result.result_bytes);
+      return { ...output, text };
+    }
+  } else if (result?.kind === 'bundle' && result.detail === detail) {
+    const { content, grounding } = result.parts;
+    const readPart = part => readArtifact(call, result.result_id, part.result_bytes, part.storage.next_cursor, part.part);
+    const text = content.storage.kind === 'inline' ? content.storage.text : await readPart(content);
+    const evidence = grounding.storage.kind === 'inline' ? grounding.storage.value : JSON.parse(await readPart(grounding));
+    if (typeof text === 'string' && evidence && typeof evidence === 'object') {
+      return { ...output, text, grounding: evidence };
+    }
+  }
+  throw new Error('Invalid Bridge result.');
+}
+
+function artifactOptions() {
+  return { env: getDefaultEnvironment(), homeDirectory: homedir(), temporaryDirectory: tmpdir() };
+}
+
+function cacheId(canonicalRoot) {
+  return createHash('sha256').update(canonicalRoot).digest('hex');
+}
+
+function scopedArgs(uploadRef) {
+  return ['cue-local', '--upload-ref', uploadRef];
+}
+
+function boundArgs(uploadRef, sourceFingerprint, sourceDigest) {
+  if (![sourceFingerprint, sourceDigest].every(value => typeof value === 'string' && /^sha256:[a-f0-9]{64}$/.test(value))) {
+    throw new Error('Invalid approved file identity or content digest.');
+  }
+  return [...scopedArgs(uploadRef), '--source-fingerprint', sourceFingerprint, '--source-digest', sourceDigest];
+}
+
+export async function requireFileIdentitySupport() {
+  const { parseCliArguments } = await import('@cueai/omni-reader-mcp/dist/cli/arguments.js');
+  const probeRef = 'ur_cli_capability_probe';
+  const probeFingerprint = 'sha256:' + '0'.repeat(64);
+  const probeDigest = 'sha256:' + '1'.repeat(64);
+  const command = parseCliArguments(boundArgs(probeRef, probeFingerprint, probeDigest));
+  if (command.command !== 'cue-local' || command.uploadRef !== probeRef
+    || command.sourceFingerprint !== probeFingerprint || command.sourceDigest !== probeDigest) {
+    throw new Error('The installed Bridge does not accept an approved file identity and digest.');
+  }
+}
+
+function discoveryUnsupported() {
+  return Object.assign(new Error('The installed Bridge requires a confirmed operation ID.'), { code: 'local_resume_bridge_unsupported' });
+}
+
+async function requireScopedBridge() {
+  const ref = 'ur_cli_capability_probe';
+  try {
+    const { parseCliArguments } = await import('@cueai/omni-reader-mcp/dist/cli/arguments.js');
+    const command = parseCliArguments(scopedArgs(ref));
+    if (command.command === 'cue-local' && command.uploadRef === ref) return;
+  } catch {
+    // Older bundled Bridges do not recognize the scoped command.
+  }
+  throw discoveryUnsupported();
+}
+
+async function withBridge({ args, cwd, env, waitMs, discoverOperation }, action) {
+  const entry = fileURLToPath(new URL('./dist/index.js', import.meta.resolve('@cueai/omni-reader-mcp/package.json')));
+  const transport = new StdioClientTransport({
+    command: process.execPath, args: [entry, ...args],
+    cwd, env, stderr: 'ignore', maxBufferSize: 1024 * 1024,
+  });
+  const client = new Client({ name: 'cue-cli', version: '1.0.0' });
+  const signal = AbortSignal.timeout(waitMs);
+  const call = async (name, args) => {
+    signal.throwIfAborted();
+    const response = await client.callTool({ name, arguments: args }, undefined, { signal });
+    if (!response.structuredContent || (response.isError && response.structuredContent.status !== 'failed')) {
+      throw new Error('Bridge tool failed.');
+    }
+    return response.structuredContent;
+  };
+  try {
+    await client.connect(transport, { signal, timeout: 5000 });
+    if (discoverOperation) {
+      const { tools } = await client.listTools(undefined, { signal });
+      const schema = tools.find(tool => tool.name === 'get_parse_status')?.inputSchema;
+      if (!schema?.properties?.operation_id || schema.required?.includes('operation_id')) throw discoveryUnsupported();
+    }
+    return await action(call);
+  } finally {
+    await client.close();
+  }
+}
+
+async function readOperationStatus(call, operationId) {
+  const args = operationId === null ? { wait_ms: 10000 } : { operation_id: operationId, wait_ms: 10000 };
+  while (true) {
+    const outcome = await call('get_parse_status', args);
+    if (outcome.status !== 'failed' || outcome.error?.code !== 'JOURNAL_LOCK_TIMEOUT' || !outcome.error.retryable) {
+      return outcome;
+    }
+    // A killed Bridge can leave its own journal lock. Let the Bridge reclaim it.
+    await delay(250);
+  }
+}
+
+async function deliverOperation(call, outcome, operationId, detail) {
+  while (true) {
+    if (outcome.operation_id !== operationId) throw new Error('Bridge returned a different operation.');
+    if (outcome.status !== 'processing') break;
+    outcome = await readOperationStatus(call, operationId);
+  }
+  if (outcome.status === 'expired' || outcome.status === 'canceled') {
+    throw Object.assign(new Error('The original Bridge operation ended.'), { code: 'local_operation_' + outcome.status });
+  }
+  if (outcome.status !== 'completed' && outcome.status !== 'cleanup_pending') {
+    throw new Error('Bridge did not complete the parse.');
+  }
+  const result = await readerResult(call, outcome.result, detail);
+  return outcome.status === 'cleanup_pending' ? { ...result, delivery_status: 'cleanup_pending' } : result;
+}
+
+export async function parseLocalFile(source) {
+  const { path, workspace, approvedRoot, metadata, sourceFingerprint, sourceDigest, uploadRef, detail, apiKey, waitMs, onOperation } = source;
+  const args = boundArgs(uploadRef, sourceFingerprint, sourceDigest);
+  const useApprovedRootAsCwd = approvedRoot?.includes(delimiter);
+  const cwd = useApprovedRootAsCwd ? approvedRoot : workspace;
+  const { preparePrivateArtifactRoot, selectArtifactRoot } = await import('@cueai/omni-reader-mcp/dist/artifact-store.js');
+  const selection = await selectArtifactRoot({ ...artifactOptions(), projectDirectory: cwd });
+  const canonicalRoot = await preparePrivateArtifactRoot(selection.rootDirectory, cwd);
+  const saveOperation = async operationId => {
+    try {
+      await onOperation({ operationId, cacheMode: selection.mode, cacheId: cacheId(canonicalRoot) });
+    } catch (error) {
+      throw Object.assign(new Error('The Reader recovery record could not be saved.', { cause: error }), { code: 'local_recovery_unavailable' });
+    }
+  };
+  await saveOperation(null);
+  const env = { CUE_API_KEY: apiKey, OMNI_CACHE_DIR: canonicalRoot };
+  if (approvedRoot && !useApprovedRootAsCwd) env.OMNI_ALLOWED_ROOTS = approvedRoot;
+  return withBridge({ args, cwd, env, waitMs }, async (call) => {
+    if (!(await sameLocalSource(source))) {
+      throw Object.assign(new Error('The approved file changed.'), { code: 'local_file_changed' });
+    }
+    const outcome = await call('parse', { source: path, detail, no_store: metadata.no_store });
+    if (outcome.status === 'failed' && sourceChangedErrors.includes(outcome.error?.code)) {
+      throw Object.assign(new Error('The approved file changed.'), { code: 'local_file_changed' });
+    }
+    const operationId = outcome.operation_id;
+    if (!isReaderOperationId(operationId)) throw new Error('Bridge did not identify the original operation.');
+    await saveOperation(operationId);
+    return deliverOperation(call, outcome, operationId, detail);
+  });
+}
+
+export async function resumeLocalOperation(binding) {
+  const { operationId, detail, uploadRef, waitMs, cacheMode, onDiscoveredOperation } = binding;
+  const discoverOperation = operationId === null;
+  if (discoverOperation) await requireScopedBridge();
+  const { defaultArtifactRoot, selectArtifactRoot } = await import('@cueai/omni-reader-mcp/dist/artifact-store.js');
+  const options = artifactOptions();
+  const defaultRoot = defaultArtifactRoot(options);
+  // Passing the default cache as the project reselects the same fallback without the source workspace.
+  const selection = cacheMode === 'fallback'
+    ? await selectArtifactRoot({ ...options, projectDirectory: defaultRoot })
+    : { rootDirectory: defaultRoot, mode: 'default' };
+  const canonicalRoot = await realpath(selection.rootDirectory);
+  if (selection.mode !== cacheMode || cacheId(canonicalRoot) !== binding.cacheId) {
+    throw new Error('Reader Bridge cache does not match the saved operation.');
+  }
+  const temporaryRoot = await realpath(options.temporaryDirectory);
+  const fromCache = relative(canonicalRoot, temporaryRoot);
+  const tempInsideCache = fromCache !== '..' && !fromCache.startsWith('..' + sep) && !isAbsolute(fromCache);
+  const cwd = await mkdtemp(join(tempInsideCache ? dirname(canonicalRoot) : temporaryRoot, 'cue-reader-resume-'));
+  try {
+    const env = { OMNI_CACHE_DIR: canonicalRoot };
+    return await withBridge({ args: scopedArgs(uploadRef), cwd, env, waitMs, discoverOperation }, async (call) => {
+      const outcome = await readOperationStatus(call, operationId);
+      if (!discoverOperation) return deliverOperation(call, outcome, operationId, detail);
+      if (outcome.status === 'failed' && outcome.error?.code === 'OPERATION_NOT_CONFIRMED') {
+        throw Object.assign(new Error('The original Bridge operation is not confirmed.'), { code: 'local_operation_not_confirmed' });
+      }
+      const discovered = outcome.operation_id;
+      if (!isReaderOperationId(discovered)) throw new Error('Bridge did not identify the original operation.');
+      await onDiscoveredOperation(discovered);
+      return deliverOperation(call, outcome, discovered, detail);
+    });
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+}

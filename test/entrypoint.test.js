@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const entrypoint = fileURLToPath(new URL('../bin/cue.js', import.meta.url));
+const packageFile = new URL('../package.json', import.meta.url);
+
+function runCue(...args) {
+  return spawnSync(process.execPath, [entrypoint, ...args], { encoding: 'utf8' });
+}
+
+test('prints the package version on stdout', () => {
+  const result = runCue('--version');
+  const { version } = JSON.parse(readFileSync(packageFile, 'utf8'));
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), version);
+  assert.equal(result.stderr, '');
+});
+
+test('shows the five top-level commands in the Usage', () => {
+  const result = runCue('--help');
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^Usage: cue /m);
+  for (const command of ['research', 'search', 'reader', 'login', 'credit']) {
+    assert.match(result.stdout, new RegExp(`^  ${command} +`, 'm'));
+  }
+  assert.equal(result.stderr, '');
+});
+
+test('rejects unknown arguments with a useful error on stderr', () => {
+  const result = runCue('--invalid');
+
+  assert.equal(result.status, 2, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /--invalid.*cue --help/);
+});

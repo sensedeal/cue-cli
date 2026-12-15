@@ -1,0 +1,132 @@
+#!/usr/bin/env node
+
+import { readFileSync } from 'node:fs';
+import { createInterface } from 'node:readline/promises';
+import { loadRuntimeCueCredential } from './credential-vault.js';
+import { runCredit } from './credit.js';
+import { renderDeviceQr } from './device-qr.js';
+import { authorizeTask, runLogin } from './login.js';
+import { runLoginKeys } from './login-keys.js';
+import { runReader } from './reader.js';
+import { runResearch, showChoices } from './research.js';
+import { readResearchInput } from './research-interaction.js';
+import { showSchedulePreview } from './research-schedule-create.js';
+import { showScheduleChoices } from './research-schedules.js';
+import { runSearch } from './search.js';
+import { reserveSubmission } from './task-submission.js';
+
+const commands = { credit: runCredit, login: runLogin, reader: runReader, research: runResearch, search: runSearch };
+const runningMessages = { search: 'Searching Cue…', research: 'Research is running…', reader: 'Reading your source…' };
+
+const usage = `Usage: cue <command> [options]
+
+Commands:
+  research  Research a question and get a cited report.
+  search    Find data and get a quick answer.
+  reader    Parse a URL or a local file.
+  login     Authorize this device and manage API keys.
+  credit    Check Cue credits.
+
+Options:
+  -h, --help     Show this help.
+  -V, --version  Show the installed version.`;
+
+const args = process.argv.slice(2);
+
+async function writeLine(stream, line) {
+  if (!line) return;
+  await new Promise((resolve, reject) => stream.write(`${line}\n`, error => error ? reject(error) : resolve()));
+}
+
+async function askTerminal(prompt, introduction) {
+  const terminal = createInterface({ input: process.stdin, output: process.stderr });
+  const stop = new AbortController();
+  terminal.once('close', () => stop.abort());
+  try {
+    await writeLine(process.stderr, introduction);
+    return (await terminal.question(prompt, { signal: stop.signal })).trim();
+  } catch (error) {
+    if (!stop.signal.aborted && error.name !== 'AbortError') throw error;
+  } finally {
+    terminal.close();
+  }
+}
+
+async function chooseResearchPlan(confirmation) {
+  const selection = await askTerminal('Enter a plan number to approve paid research, or press Enter to stop: ',
+    showChoices(confirmation));
+  if (/^[12]$/.test(selection)) return confirmation.choices[Number(selection) - 1]?.id;
+}
+
+async function chooseResearchSchedule(schedules) {
+  const selection = await askTerminal('Choose a schedule number, or press Enter to stop: ', showScheduleChoices(schedules));
+  if (/^[1-9][0-9]*$/.test(selection)) return schedules[Number(selection) - 1]?.schedule_id;
+}
+
+async function confirmScheduleCreation(draft) {
+  const { choices } = draft.plan;
+  if (choices.length === 1) {
+    const answer = await askTerminal('Save this independent schedule? [y/N] ', showSchedulePreview(draft));
+    if (/^y(?:es)?$/i.test(answer)) return choices[0].id;
+  } else {
+    const answer = await askTerminal('Choose a buddy number to save this schedule, or press Enter to stop: ', showSchedulePreview(draft));
+    if (/^[1-9][0-9]*$/.test(answer)) return choices[Number(answer) - 1]?.id;
+  }
+}
+
+async function confirmLocalFile(path) {
+  const display = JSON.stringify(path).replace(/[\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g,
+    character => '\\u' + character.charCodeAt(0).toString(16).padStart(4, '0'));
+  const answer = await askTerminal('Allow Cue Reader to parse this file? [y/N] ', `File outside the current workspace: ${display}`);
+  return /^y(?:es)?$/i.test(answer);
+}
+
+if (args.length === 0 || (args.length === 1 && ['-h', '--help'].includes(args[0]))) {
+  console.log(usage);
+} else if (args.length === 1 && ['-V', '--version'].includes(args[0])) {
+  const packageFile = new URL('../package.json', import.meta.url);
+  const { version } = JSON.parse(readFileSync(packageFile, 'utf8'));
+  console.log(version);
+} else if (Object.hasOwn(commands, args[0])) {
+  const onPending = process.stdout.isTTY ? pending => {
+    console.error(`Open ${pending.verification_url} to approve this device.\nUser code: ${pending.user_code}`);
+    const term = process.env.TERM;
+    if (process.stdin.isTTY && process.stderr.isTTY && term
+      && !/^(?:dumb|vt\d+)(?:$|-)/i.test(term) && process.stderr.hasColors(16)) {
+      const qr = renderDeviceQr(pending, process.stderr.columns, process.stderr.rows);
+      if (qr) console.error(qr);
+    }
+  } : undefined;
+  const keysRequested = args[0] === 'login' && args[1] === 'keys';
+  const command = keysRequested ? runLoginKeys : commands[args[0]];
+  const result = await command(args.slice(keysRequested ? 2 : 1), {
+    loadCredential: () => loadRuntimeCueCredential(process.env),
+    authorize: options => authorizeTask({ ...options, onPending }),
+    reserveSubmission,
+    choose: process.stdin.isTTY && process.stdout.isTTY ? chooseResearchPlan : undefined,
+    chooseSchedule: process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY ? chooseResearchSchedule : undefined,
+    confirmSchedule: process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY ? confirmScheduleCreation : undefined,
+    confirmLocalFile: process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY ? confirmLocalFile : undefined,
+    terminalResult: process.stdout.isTTY && process.stderr.isTTY,
+    readInput: process.stdin.isTTY ? undefined : () => readResearchInput(process.stdin),
+    onPending,
+    onLocalReaderAccepted: process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY ? taskId => {
+      console.error(`Cue Reader task ${taskId} was accepted. To check or resume, run: cue reader --task ${taskId}`);
+    } : undefined,
+    onProgress: process.stdout.isTTY && process.stderr.isTTY ? ({ kind, status }) => {
+      console.error(status === 'preparing' ? 'Cue is preparing your request…' : runningMessages[kind]);
+    } : undefined,
+  });
+  await writeLine(process.stdout, result.stdout);
+  await writeLine(process.stderr, result.stderr);
+  try {
+    await result.confirmDelivery?.();
+  } catch {
+    await writeLine(process.stderr, 'Cue kept the local submission recovery state.');
+  }
+  process.exitCode = result.exitCode;
+  await writeLine(process.stderr, await result.sentinelLink?.());
+} else {
+  console.error(`Unknown argument ${JSON.stringify(args[0])}. Run cue --help.`);
+  process.exitCode = 2;
+}

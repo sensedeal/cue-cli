@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { runReader } from '../bin/reader.js';
+
+const source = 'https://example.com/article?edition=test';
+const apiKey = 'synthetic-reader-credential';
+const pending = { id: 'task_reader', kind: 'reader', status: 'preparing' };
+const completed = {
+  ...pending,
+  status: 'completed',
+  result: { detail: 'text', media_type: 'text/markdown', text: '# Parsed text' },
+  billing: { status: 'settled', credits_charged: '2' },
+};
+
+test('provides a standalone Reader Usage', () => {
+  const entry = fileURLToPath(new URL('../bin/cue.js', import.meta.url));
+  const result = spawnSync(process.execPath, [entry, 'reader', '--help'], { encoding: 'utf8', env: {} });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /cue reader <URL>/);
+  assert.match(result.stdout, /cue reader <PATH>/);
+  assert.match(result.stdout, /cue reader --task <ID>/);
+});
+
+test('sends a URL once through the official task API without starting Bridge or querying billing', async () => {
+  const result = await runReader([source, '--no-wait', '--json'], {
+    apiKey,
+    parseLocalFile: () => assert.fail('URL Reader started Bridge'),
+    reserveSubmission: async ({ kind, query }) => {
+      assert.equal(kind, 'reader');
+      assert.deepEqual(JSON.parse(query), { source: { url: source } });
+      return { idempotencyKey: 'synthetic-unique-submission' };
+    },
+    fetch: async (url, options) => {
+      assert.equal(url.href, 'https://cuecue.cn/api/v1/cue/tasks');
+      assert.equal(options.redirect, 'error');
+      assert.equal(options.method, 'POST');
+      assert.equal(options.headers.authorization, 'Bearer ' + apiKey);
+      assert.equal(options.headers['idempotency-key'], 'synthetic-unique-submission');
+      assert.deepEqual(JSON.parse(options.body), { kind: 'reader', input: { source: { url: source } } });
+      return Response.json(pending, { status: 202 });
+    },
+  });
+  assert.equal(result.exitCode, 0);
+  assert.deepEqual(JSON.parse(result.stdout), pending);
+});
+
+test('returns Markdown and task credits after polling the same Reader task', async () => {
+  const calls = [];
+  const result = await runReader([source, '--detail', 'text'], {
+    apiKey, pollIntervalMs: 0,
+    fetch: async (url, options) => {
+      calls.push([options.method, url.pathname]);
+      switch (url.pathname) {
+        case '/api/v1/cue/tasks':
+          assert.deepEqual(JSON.parse(options.body).input, { source: { url: source } });
+          return Response.json(pending, { status: 202 });
+        case '/api/v1/cue/tasks/task_reader': return Response.json(completed);
+        case '/api/v1/cue/credits/balance':
+          return Response.json({
+            balance: '18', as_of: '2026-12-03T00:00:00Z',
+            pools: { subscription: { balance: '18' }, permanent: { balance: '0' } },
+          });
+        default: assert.fail('Unexpected URL ' + url.href);
+      }
+    },
+  });
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.stdout, '# Parsed text\n\nCredits charged: 2\nAvailable credits: 18');
+  assert.deepEqual(calls, [
+    ['POST', '/api/v1/cue/tasks'], ['GET', '/api/v1/cue/tasks/task_reader'], ['GET', '/api/v1/cue/credits/balance'],
+  ]);
+});
+
+test('resumes a Reader task using one GET and keeps structured JSON intact', async () => {
+  const snapshot = {
+    ...completed,
+    result: {
+      detail: 'grounded', media_type: 'text/markdown',
+      artifact: { url: 'https://example.com/report.md', media_type: 'text/markdown' },
+      grounding: { pages: [{ page: 1 }] },
+    },
+  };
+  const result = await runReader(['--task', pending.id, '--json', '--no-wait'], {
+    apiKey,
+    parseLocalFile: () => assert.fail('Reader query started Bridge'),
+    fetch: async (url, options) => {
+      assert.equal(url.pathname, '/api/v1/cue/tasks/task_reader');
+      assert.equal(options.method, 'GET');
+      return Response.json(snapshot);
+    },
+  });
+  assert.equal(result.exitCode, 0);
+  assert.deepEqual(JSON.parse(result.stdout), snapshot);
+});
+
+test('shows the original settled Reader charge on failure without adding a request', async () => {
+  const snapshot = {
+    ...pending, status: 'failed',
+    error: { code: 'reader_failed', message: '\u001b[31mReader could not complete this task.\u001b[0m', retryable: false },
+    billing: { status: 'settled', credits_charged: '0.0670' },
+  };
+  const args = ['--task', snapshot.id, '--no-wait'];
+  const cases = [
+    [args, snapshot, { exitCode: 1, stderr: 'Reader could not complete this task.\n\nCredits charged: 0.0670' }],
+    [args, { ...snapshot, balance: { status: 'available', balance: '9.0000' } }, {
+      exitCode: 1, stderr: 'Reader could not complete this task.\n\nCredits charged: 0.0670\nAvailable credits: 9.0000',
+    }],
+    [[...args, '--json'], snapshot, { exitCode: 1, stdout: JSON.stringify(snapshot) }],
+  ];
+  for (const [command, response, expected] of cases) {
+    const requests = [];
+    const result = await runReader(command, {
+      apiKey,
+      fetch: async (url, options) => {
+        requests.push([options.method, url.pathname, options.redirect]);
+        return Response.json(response);
+      },
+    });
+    assert.deepEqual(requests, [['GET', '/api/v1/cue/tasks/' + snapshot.id, 'error']]);
+    assert.deepEqual(result, { ...expected, confirmDelivery: undefined });
+  }
+});
+
+test('keeps the existing Reader failure text when the snapshot lacks a valid settlement', async () => {
+  const failed = { ...pending, status: 'failed', error: { code: 'reader_failed', message: 'Reader failed.', retryable: false } };
+  const failureText = [
+    [failed, 'Reader failed.'],
+    [{ ...failed, billing: { status: 'pending' } }, 'Reader failed.'],
+    [{ ...failed, billing: { status: 'settled', credits_charged: 0.067 } }, 'Reader failed.'],
+    [{ ...pending, status: 'canceled' }, 'Reader task is canceled.'],
+    [{ ...pending, status: 'expired' }, 'Reader task is expired.'],
+  ];
+  for (const [snapshot, stderr] of failureText) {
+    const requests = [];
+    const result = await runReader(['--task', snapshot.id, '--no-wait'], {
+      apiKey,
+      fetch: async (url, options) => {
+        requests.push([options.method, url.pathname]);
+        return Response.json(snapshot);
+      },
+    });
+    assert.deepEqual(requests, [['GET', '/api/v1/cue/tasks/' + snapshot.id]]);
+    assert.deepEqual(result, { exitCode: 1, stderr, confirmDelivery: undefined });
+  }
+});
+
+test('rejects URLs containing embedded credentials before any authorization or request', async () => {
+  const input = 'https://demo:fake@example.com/example.pdf';
+  const result = await runReader([input, '--json'], {
+    authorize: () => assert.fail('No authorization attempt for unsupported URLs'),
+    fetch: () => assert.fail('Never transmit HTTP credentials'),
+  });
+  assert.equal(result.exitCode, 2);
+  assert.equal(JSON.parse(result.stdout).error.code, 'invalid_url');
+  assert.ok(!result.stdout.includes(input));
+});
