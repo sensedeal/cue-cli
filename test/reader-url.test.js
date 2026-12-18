@@ -15,6 +15,15 @@ const completed = {
   billing: { status: 'settled', credits_charged: '2' },
 };
 
+test('keeps parsed content when an inline Reader charge is malformed', async () => {
+  const result = await runReader(['--task', completed.id, '--no-wait', '--json'], {
+    apiKey,
+    fetch: async () => Response.json({ ...completed, billing: { status: 'settled', credits_charged: -1 } }),
+  });
+  assert.equal(result.exitCode, 0);
+  assert.deepEqual(JSON.parse(result.stdout), { ...completed, billing: { status: 'unavailable' } });
+});
+
 test('provides a standalone Reader Usage', () => {
   const entry = fileURLToPath(new URL('../bin/cue.js', import.meta.url));
   const result = spawnSync(process.execPath, [entry, 'reader', '--help'], { encoding: 'utf8', env: {} });
@@ -22,6 +31,51 @@ test('provides a standalone Reader Usage', () => {
   assert.match(result.stdout, /cue reader <URL>/);
   assert.match(result.stdout, /cue reader <PATH>/);
   assert.match(result.stdout, /cue reader --task <ID>/);
+  assert.match(result.stdout, /API Key or device authorization/);
+  assert.match(result.stdout, /Specify one local file to upload it to Cue/);
+  assert.doesNotMatch(result.stdout, /local uploads.*require device authorization/i);
+});
+
+test('explains an API Key rejection without switching accounts or resubmitting Reader', async () => {
+  for (const args of [[source], ['--task', pending.id]]) {
+    const calls = [];
+    const result = await runReader([...args, '--json'], {
+      loadCredential: () => ({ apiKey, source: 'explicit' }),
+      authorize: () => assert.fail('unexpected authorization'),
+      fetch: async (_url, options) => {
+        calls.push(options.method);
+        return Response.json({ message: apiKey }, { status: 401 });
+      },
+    });
+    assert.deepEqual(calls, [args.length === 1 ? 'POST' : 'GET']);
+    assert.equal(result.exitCode, 3);
+    const { error } = JSON.parse(result.stdout);
+    assert.equal(error.code, 'invalid_credentials');
+    assert.match(error.message, /invalid or have insufficient access/);
+    assert.doesNotMatch(error.message, /requires device authorization|CUE_API_KEY/);
+    assert.ok(!result.stdout.includes(apiKey));
+  }
+});
+
+test('keeps device authorization failures distinct from API Key guidance', async () => {
+  const result = await runReader([source, '--json'], {
+    loadCredential: () => ({ apiKey: 'skcue_synthetic_device', source: 'explicit' }),
+    fetch: async () => Response.json({}, { status: 403 }),
+  });
+  assert.equal(result.exitCode, 3);
+  assert.doesNotMatch(JSON.parse(result.stdout).error.message, /CUE_API_KEY/);
+});
+
+test('reports a saved Key rejection without suggesting a switch to device credentials', async () => {
+  const result = await runReader([source], {
+    loadCredential: () => ({ apiKey, source: 'legacy' }),
+    authorize: () => assert.fail('unexpected authorization'),
+    fetch: async () => Response.json({}, { status: 401 }),
+  });
+  assert.equal(result.exitCode, 3);
+  assert.match(result.stderr, /invalid or have insufficient access/);
+  assert.doesNotMatch(result.stderr, /requires device authorization|cue login keys/);
+  assert.doesNotMatch(result.stderr, /CUE_API_KEY/);
 });
 
 test('sends a URL once through the official task API without starting Bridge or querying billing', async () => {

@@ -47,6 +47,7 @@ test('does not submit a manually supplied legacy Key to the device metadata rout
 
   assert.equal(result.exitCode, 3);
   assert.equal(JSON.parse(result.stdout).error.code, 'device_credentials_required');
+  assert.match(JSON.parse(result.stdout).error.message, /without CUE_API_KEY/);
 });
 
 test('fails closed if a list cursor loops', async () => {

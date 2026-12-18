@@ -17,6 +17,12 @@ cue --version
 
 Run `cue login`, then scan the QR code or open the link in your terminal to authorize your device. If a new search, research, or content parsing task requires authorization, the CLI starts the sign-in flow automatically.
 
+Scripts can supply an existing Cue API Key through `CUE_API_KEY` for search, research, Reader, task status, and balance checks. This environment variable takes precedence over your local sign-in. Keep the key out of scripts and version control.
+
+New local uploads with an API Key require a compatible Omni Reader Bridge. Update Cue CLI if the installed Bridge lacks this support. Listing Keys requires device authorization. Run `cue login` in a shell without `CUE_API_KEY` and authorize the same Cue account. If login reuses an ordinary Key from an older configuration, run `cue login keys` to start device authorization and list Key metadata.
+
+Running `cue reader ~/Downloads/report.pdf` authorizes Cue to upload just that file for parsing. The workspace limits where an agent can search on its own. You can specify a file outside it, including with `--json`. System and host permissions still apply.
+
 ## Common use cases
 
 - **Search** · `cue search "Which A-share companies released earnings forecasts in the past week?"` finds relevant data and returns a quick answer.

@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { parseArgs, stripVTControlCharacters } from 'node:util';
 
 import { failure, isTaskId, pollTaskSnapshot, requestTaskSnapshot, taskProgressReporter } from './api.js';
-import { isDeviceKey, taskCredential } from './credentials.js';
-import { addTaskCredits, isCreditAmount } from './credit.js';
+import { taskCredential } from './credentials.js';
+import { addTaskCredits, isCreditAmount, withValidatedBilling } from './credit.js';
 import { checkLocalSource, requestUploadReference, sameLocalSource } from './reader-local.js';
 import { findReaderOperation, rememberReaderOperation } from './reader-recovery.js';
 
@@ -11,6 +11,9 @@ const usage = `Usage:
   cue reader <URL> [--detail <level>] [--no-wait] [--json]
   cue reader <PATH> [--detail <level>] [--json]
   cue reader --task <ID> [--no-wait] [--json]
+
+Reader accepts a Cue API Key or device authorization.
+Specify one local file to upload it to Cue. No directory access is granted.
 
 Options:
   -h, --help        Show this help.
@@ -75,6 +78,7 @@ function appendCredits(lines, { billing, balance }) {
 }
 
 function render(snapshot, json) {
+  snapshot = withValidatedBilling(snapshot);
   const exitCode = errors.includes(snapshot.status) ? 1 : 0;
   if (json) return { exitCode, stdout: JSON.stringify(snapshot) };
   if (exitCode) {
@@ -110,7 +114,7 @@ function renderLocalResult(snapshot, result, json) {
 
 export async function runReader(args, {
   apiKey, loadCredential, authorize, reserveSubmission, onProgress, onLocalReaderAccepted, fetch: request = globalThis.fetch,
-  waitMs = 60000, pollIntervalMs = 1000, cwd, env = process.env, confirmLocalFile, parseLocalFile, resumeLocalOperation,
+  waitMs = 60000, pollIntervalMs = 1000, cwd, env = process.env, parseLocalFile, resumeLocalOperation,
 } = {}) {
   let parsed;
   try {
@@ -133,22 +137,28 @@ export async function runReader(args, {
   if (!task && !isLocal && !validUrl(source)) return failure(json, 2, 'invalid_url', 'Enter an HTTP(S) URL without embedded credentials.');
   if (isLocal && noWait) return failure(json, 2, 'local_handoff_unavailable', 'Local files require a foreground Reader session. Run without --no-wait.');
   let parse = parseLocalFile;
+  let bridge;
   const file = isLocal ? await checkLocalSource(source, {
-    cwd, json, confirmLocalFile,
+    cwd, json,
     prepareParse: parse ? undefined : async () => {
-      const bridge = await import('./reader-bridge.js');
+      bridge = await import('./reader-bridge.js');
       await bridge.requireFileIdentitySupport();
       parse = bridge.parseLocalFile;
     },
   }) : undefined;
   if (file?.exitCode) return file;
 
-  const credential = await taskCredential({ apiKey, loadCredential, authorize: task ? undefined : authorize, json, noWait, deviceOnly: isLocal });
+  const credential = await taskCredential({ apiKey, loadCredential, authorize: task ? undefined : authorize, json, noWait });
   if (credential.result) return credential.result;
   if (credential.error) return failure(json, 3, credential.error.code, credential.error.message);
   const key = credential.apiKey;
-  if (isLocal && !isDeviceKey(key)) {
-    return failure(json, 3, 'device_credentials_required', 'Use Cue device authorization to parse a local file.');
+  if (bridge && !(await bridge.supportsLocalUploadKey(key))) {
+    return failure(json, 1, 'local_bridge_key_unsupported',
+      'The installed Reader Bridge does not support ordinary API Keys for local uploads. Update Cue CLI to a build with a compatible Reader Bridge.');
+  }
+  if (bridge && !(await bridge.supportsExactFile())) {
+    return failure(json, 1, 'local_bridge_file_unsupported',
+      'Update Cue CLI to a build with single-file support before uploading a local file.');
   }
   const send = options => requestTaskSnapshot(request, key, validSnapshot, options);
   const localDetail = detail ?? 'text';
@@ -180,7 +190,7 @@ export async function runReader(args, {
   const delivered = result => ({ ...result, confirmDelivery: reservation?.confirmDelivery });
   if (noWait) return delivered(render(accepted.snapshot, json));
   const { snapshot: initialSnapshot } = accepted;
-  if (task && isDeviceKey(key) && activeStatuses.includes(initialSnapshot.status)) {
+  if (task && activeStatuses.includes(initialSnapshot.status)) {
     const binding = await findReaderOperation(key, task, env);
     if (binding) {
       try {

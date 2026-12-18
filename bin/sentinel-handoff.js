@@ -9,7 +9,6 @@ const maxLinkBytes = 2048;
 function conversationPath(snapshot) {
   if (snapshot.status !== 'completed') return undefined;
   const { result } = snapshot;
-  if (snapshot.kind === 'search' && ['answered', 'partial'].includes(result?.outcome) && result.answer?.trim()) return '/b/';
   if (snapshot.kind !== 'research' || result?.availability === 'expired') return undefined;
   const content = researchReportBody(result?.report?.content);
   const report = content?.markdown ?? content?.artifact?.url;

@@ -23,7 +23,7 @@ const artifactTask = { ...researchTask, result: { ...researchTask.result, report
     media_type: 'text/markdown', url: artifactUrl,
   } },
 } } };
-const searchLink = 'https://cuecue.cn/b/bot-conversation-1';
+const legacyLink = 'https://cuecue.cn/b/bot-conversation-1';
 const researchLink = 'https://cuecue.cn/c/research-conversation-1';
 const api = '/api/v1/cue/';
 const sentinel = task => api + 'tasks/' + task.id + '/sentinel-link';
@@ -63,7 +63,7 @@ globalThis.fetch = async (url, request) => {
         { headers: { 'content-type': mode === 'slow-body' ? 'text/plain' : 'application/json' } });
     }
     if (mode === 'network-error') throw new Error('Synthetic network error');
-    if (mode === 'redirect') return Response.redirect('https://cuecue.cn/b/other-fixture');
+    if (mode === 'redirect') return Response.redirect('https://cuecue.cn/c/other-fixture');
     if (mode === 'missing') return new Response(null, { status: 204 });
     if (mode === 'not-implemented') return new Response(null, { status: 404 });
     return new Response(fixture.link + '\n', { headers: {
@@ -71,6 +71,9 @@ globalThis.fetch = async (url, request) => {
     } });
   }
   if (path === '/api/v1/cue/tasks' || path === '/api/v1/cue/tasks/' + task.id) {
+    if (task.kind === 'search' && request.method === 'POST') {
+      assert.deepEqual(JSON.parse(request.body), { kind: 'search', input: { query: 'fixture query' } });
+    }
     return Response.json(task);
   }
   if (path.endsWith('/billing')) return new Response(null, { status: 404 });
@@ -126,14 +129,25 @@ async function cli(task, {
   }
 }
 
-test('displays a new Search answer before the terminal looks up its single Sentinel link', async () => {
-  const result = await cli(searchTask, { args: ['fixture query'], delivered: 'Fixture quick answer', link: searchLink });
+test('submits a Search task and delivers the answer without a legacy conversation lookup', async () => {
+  const result = await cli(searchTask, { args: ['fixture query'], link: legacyLink });
   assert.equal(result.code, 0);
   assert.match(result.stdout, /^Fixture quick answer\n/);
-  assert.equal(result.stderr, searchLink + '\n');
-  assert.deepEqual(result.calls.filter(([method, path]) => path !== api + 'credits/balance' && !path?.endsWith('/billing')), [
-    ['POST', api + 'tasks'], ['GET', sentinel(searchTask)], ['stdout-already-written'],
+  assert.equal(result.stderr, '');
+  assert.deepEqual(result.calls, [
+    ['POST', api + 'tasks'], ['GET', resume(searchTask) + '/billing'], ['GET', api + 'credits/balance'],
   ]);
+});
+
+test('resumes answered and partial Search tasks without a legacy conversation lookup', async () => {
+  for (const outcome of ['answered', 'partial']) {
+    const task = { ...searchTask, result: { ...searchTask.result, outcome } };
+    const result = await cli(task, { link: legacyLink });
+    assert.equal(result.code, 0);
+    assert.match(result.stdout, /Fixture quick answer/);
+    assert.equal(result.stderr, '');
+    assert.deepEqual(result.calls, [['GET', resume(task)]]);
+  }
 });
 
 test('prints the handoff for the original completed Research task from a read-only resume', async () => {
@@ -176,11 +190,11 @@ test('keeps the dgts Markdown string in the existing waited JSON receipt', async
 
 test('does not look up a hint for either redirected stream or for a non-device key', async () => {
   for (const streams of [{ stdout: false }, { stderr: false }, { stdout: false, stderr: false }, { credential: 'legacy-fixture' }]) {
-    const result = await cli(searchTask, { link: searchLink, ...streams });
+    const result = await cli(researchTask, { link: researchLink, ...streams });
     assert.equal(result.code, 0);
-    assert.equal(result.stdout, 'Fixture quick answer\n');
+    assert.equal(result.stdout, 'Fixture report\n\n# Fixture content\n');
     assert.equal(result.stderr, '');
-    assert.deepEqual(result.calls, [['GET', resume(searchTask)]]);
+    assert.deepEqual(result.calls, [['GET', resume(researchTask)]]);
   }
 });
 
@@ -243,54 +257,54 @@ test('keeps schedule history on its existing report-read path even in a terminal
   ]);
 });
 
-test('drops unsafe, external, wrong-route and multiline links without changing the answer', async () => {
+test('drops unsafe, external, wrong-route and multiline links without changing the report', async () => {
   const candidates = [
-    'https://out.example/b/bot-conversation-1', 'http://cuecue.cn/b/bot-conversation-1',
-    'https://sub.cuecue.cn/b/bot-conversation-1', 'https://cuecue.cn@out.example/b/bot-conversation-1',
-    'https://user@cuecue.cn/b/bot-conversation-1', 'https://cuecue.cn:444/b/bot-conversation-1',
-    'https://cuecue.cn/b/%2e%2e/b/bot-conversation-1', 'https://cuecue.cn/b/bot-conversation-1?next=https://out.example',
-    'https://cuecue.cn/b/bot-conversation-1#proposal', 'https://cuecue.cn/b/' + key, researchLink,
-    searchLink + '\n' + searchLink, searchLink + '\n', searchLink + '\x1b[31m', 'https://cuecue.cn/b/' + 'x'.repeat(5000),
+    'https://out.example/c/research-conversation-1', 'http://cuecue.cn/c/research-conversation-1',
+    'https://sub.cuecue.cn/c/research-conversation-1', 'https://cuecue.cn@out.example/c/research-conversation-1',
+    'https://user@cuecue.cn/c/research-conversation-1', 'https://cuecue.cn:444/c/research-conversation-1',
+    'https://cuecue.cn/c/%2e%2e/c/research-conversation-1', 'https://cuecue.cn/c/research-conversation-1?next=https://out.example',
+    'https://cuecue.cn/c/research-conversation-1#proposal', 'https://cuecue.cn/c/' + key, legacyLink,
+    researchLink + '\n' + researchLink, researchLink + '\n', researchLink + '\x1b[31m', 'https://cuecue.cn/c/' + 'x'.repeat(5000),
   ];
   for (const link of candidates) {
-    const result = await cli(searchTask, { link });
+    const result = await cli(researchTask, { link });
     assert.equal(result.code, 0);
-    assert.equal(result.stdout, 'Fixture quick answer\n');
+    assert.equal(result.stdout, 'Fixture report\n\n# Fixture content\n');
     assert.equal(result.stderr, '', link.slice(0, 100));
-    assert.deepEqual(result.calls, [['GET', resume(searchTask)], ['GET', sentinel(searchTask)], ['stdout-already-written']]);
+    assert.deepEqual(result.calls, [['GET', resume(researchTask)], ['GET', sentinel(researchTask)], ['stdout-already-written']]);
   }
 });
 
 test('silently discards unavailable hints, redirects and wrong content types', async () => {
   for (const mode of ['missing', 'not-implemented', 'network-error', 'redirect', 'json']) {
-    const result = await cli(searchTask, { mode, link: searchLink });
+    const result = await cli(researchTask, { mode, link: researchLink });
     assert.equal(result.code, 0);
-    assert.equal(result.stdout, 'Fixture quick answer\n');
+    assert.equal(result.stdout, 'Fixture report\n\n# Fixture content\n');
     assert.equal(result.stderr, '');
-    assert.deepEqual(result.calls, [['GET', resume(searchTask)], ['GET', sentinel(searchTask)], ['stdout-already-written']]);
+    assert.deepEqual(result.calls, [['GET', resume(researchTask)], ['GET', sentinel(researchTask)], ['stdout-already-written']]);
   }
 });
 
 test('bounds an unresponsive response and an unresponsive body without affecting delivery', async () => {
   for (const mode of ['hang', 'slow-body']) {
-    const result = await cli(searchTask, { mode });
+    const result = await cli(researchTask, { mode });
     assert.equal(result.code, 0);
-    assert.equal(result.stdout, 'Fixture quick answer\n');
+    assert.equal(result.stdout, 'Fixture report\n\n# Fixture content\n');
     assert.equal(result.stderr, '');
     assert.ok(result.elapsed < 3000, 'timeout must finish within three seconds including startup');
     assert.deepEqual(result.calls, [
-      ['GET', resume(searchTask)], ['GET', sentinel(searchTask)], ['stdout-already-written'], ['aborted'],
+      ['GET', resume(researchTask)], ['GET', sentinel(researchTask)], ['stdout-already-written'], ['aborted'],
     ]);
   }
 });
 
 test('cancels an unacceptable response without waiting for its streaming body', async () => {
-  const result = await cli(searchTask, { mode: 'wrong-type-stream' });
+  const result = await cli(researchTask, { mode: 'wrong-type-stream' });
   assert.equal(result.code, 0);
-  assert.equal(result.stdout, 'Fixture quick answer\n');
+  assert.equal(result.stdout, 'Fixture report\n\n# Fixture content\n');
   assert.equal(result.stderr, '');
   assert.deepEqual(result.calls, [
-    ['GET', resume(searchTask)], ['GET', sentinel(searchTask)], ['stdout-already-written'], ['aborted'],
+    ['GET', resume(researchTask)], ['GET', sentinel(researchTask)], ['stdout-already-written'], ['aborted'],
   ]);
 });
 
