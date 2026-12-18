@@ -94,6 +94,26 @@ test('records the operation before continuing the foreground parse and resumes a
   assert.deepEqual(calls, Array(2).fill(['GET', '/api/v1/cue/tasks/' + accepted.id, 'Bearer ' + owner]));
 });
 
+test('resumes the accepted long operation for an ordinary Key without another submission', async (t) => {
+  const { options } = await fixture(t);
+  const apiKey = 'sk-synthetic-long-operation';
+  const ordinary = { ...options, apiKey };
+  const interrupted = await interrupt(ordinary);
+  assert.equal(JSON.parse(interrupted.stdout).id, accepted.id);
+  const calls = [];
+  const output = await runReader(['--task', accepted.id, '--json'], {
+    ...ordinary, fetch: mockFetch(calls), parseLocalFile: stopped,
+    resumeLocalOperation: async binding => {
+      assert.equal(binding.operationId, operation.operationId);
+      assert.equal(binding.uploadRef, uploadRef);
+      assert.equal(binding.apiKey, undefined);
+      return result;
+    },
+  });
+  assert.equal(output.exitCode, 0, output.stdout);
+  assert.deepEqual(calls, [['GET', '/api/v1/cue/tasks/' + accepted.id, 'Bearer ' + apiKey]]);
+});
+
 test('keeps Bridge recovery gated by exact task ownership, original credential, and local profile', async (t) => {
   const { options, env } = await fixture(t);
   let saved = false;

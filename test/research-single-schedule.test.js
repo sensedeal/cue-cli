@@ -54,6 +54,85 @@ function mock(routes) {
   return { fetch, requests };
 }
 
+async function schedulePick(query = '暂停计划「科技早报」', active = true) {
+  const first = { ...schedule, schedule_id: 'other_plan' };
+  const second = { ...schedule, is_active: active };
+  const lookup = mock([['GET', plans, { items: [first, second], next_cursor: null }]]);
+  const result = await runResearch([query, '--json'], {
+    apiKey: key, fetch: lookup.fetch, now: () => Date.parse('2026-12-15T16:01:00Z'),
+  });
+  assert.equal(result.exitCode, 1);
+  assert.deepEqual(lookup.requests.map(r => r.method), ['GET']);
+  const { error, choices } = JSON.parse(result.stdout);
+  assert.equal(error.code, 'schedule_ambiguous');
+  assert.deepEqual(choices.map(c => c.schedule_id), [first.schedule_id, second.schedule_id]);
+  assert.ok(choices[1].interaction_id);
+  assert.notEqual(choices[0].interaction_id, choices[1].interaction_id);
+  return { action: 'select_schedule', interaction_id: choices[1].interaction_id };
+}
+
+function followPick(pick, transport, apiKey = key) {
+  return runResearch(['--json'], {
+    apiKey, fetch: transport.fetch, readInput: async () => JSON.stringify(pick),
+    reserveSubmission: () => assert.fail('no new research'),
+    now: () => Date.parse('2026-12-16T16:01:00Z'),
+  });
+}
+
+test('an agent can select the second same-name schedule without entering an ID or starting research', async () => {
+  for (const [verb, active] of [['暂停', false], ['恢复', true]]) {
+    const pick = await schedulePick(verb + '计划「科技早报」', !active);
+    const updated = { ...schedule, is_active: active, revision: 'after' };
+    const io = mock([['GET', planPath, { ...schedule, is_active: !active }], ['PATCH', planPath, updated]]);
+    const result = await followPick(pick, io);
+    assert.equal(result.exitCode, 0);
+    assert.deepEqual(JSON.parse(result.stdout), updated);
+    assert.deepEqual(io.requests.map(r => [r.method, r.path]), [['GET', planPath], ['PATCH', planPath]]);
+    assert.deepEqual(io.requests[1].body, { expected_revision: schedule.revision, is_active: active });
+  }
+});
+
+test('a changed or removed schedule cannot redirect a pending selection to another plan', async () => {
+  const pick = await schedulePick();
+  for (const row of [{ ...schedule, revision: 'later' }, { ...schedule, name: '已改名' },
+    { ...schedule, schedule_id: 'other_plan' }, { ...schedule, kind: 'group' }, undefined]) {
+    const io = mock([['GET', planPath, row, 404]]);
+    const result = await followPick(pick, io);
+    assert.notEqual(result.exitCode, 0);
+    assert.deepEqual(io.requests.map(r => [r.method, r.path]), [['GET', planPath]]);
+  }
+});
+
+test('wrong credentials, tampered selections and mixed confirmations stop before any request', async () => {
+  const pick = await schedulePick();
+  for (const [input, credential] of [[pick, 'other'], [{ ...pick, interaction_id: pick.interaction_id + 'x' }, key],
+    [{ ...pick, action: 'confirm_schedule' }, key], [{ ...pick, schedule_id: 'other_plan' }, key]]) {
+    const io = mock([]);
+    assert.equal((await followPick(input, io, credential)).exitCode, 2);
+    assert.equal(io.requests.length, 0);
+  }
+});
+
+test('selecting history keeps the original local date across midnight and only reads', async () => {
+  const pick = await schedulePick('查看计划「科技早报」今天的历史');
+  const io = mock([['GET', planPath, schedule], ['GET', planPath + '/runs', { items: [], next_cursor: null }]]);
+  const result = await followPick(pick, io);
+  assert.equal(result.exitCode, 0);
+  assert.deepEqual(io.requests.map(r => r.method), ['GET', 'GET']);
+  assert.deepEqual(io.requests[1].query, { date: '2026-12-16', timezone: 'Asia/Shanghai' });
+});
+
+test('a schedule detail selection stays read-only and a write conflict never retries the update', async () => {
+  const detail = mock([['GET', planPath, schedule]]);
+  assert.equal((await followPick(await schedulePick('查看计划「科技早报」'), detail)).exitCode, 0);
+  assert.deepEqual(detail.requests.map(r => r.method), ['GET']);
+  const latest = { ...schedule, revision: 'changed' };
+  const io = mock([['GET', planPath, schedule], ['PATCH', planPath, {}, 409], ['GET', planPath, latest]]);
+  const result = await followPick(await schedulePick(), io);
+  assert.equal(JSON.parse(result.stdout).error.code, 'schedule_revision_conflict');
+  assert.deepEqual(io.requests.map(r => r.method), ['GET', 'PATCH', 'GET']);
+});
+
 async function preview(fetch, args = [phrase, '--json'], extras = {}) {
   return runResearch(args, {
     apiKey: key, fetch,

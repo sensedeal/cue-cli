@@ -84,6 +84,13 @@ export function isDeviceKey(key) {
   return typeof key === 'string' && /^skcue_[a-zA-Z0-9_-]+$/.test(key);
 }
 
+export function deviceAuthorizationHint(source) {
+  if (source === 'legacy') return ' Run cue login keys to authorize the same Cue account and list Key metadata.';
+  return source === 'explicit'
+    ? ' Open a shell without CUE_API_KEY, run cue login, and retry there with the same Cue account.'
+    : '';
+}
+
 export function commandCredential(apiKey, loadCredential) {
   const key = text(apiKey);
   if (key) return { apiKey: key };

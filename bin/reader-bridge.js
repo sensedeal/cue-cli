@@ -1,13 +1,14 @@
 import { createHash } from 'node:crypto';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { getDefaultEnvironment, StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
+import { isDeviceKey } from './credentials.js';
 import { sameLocalSource } from './reader-local.js';
 import { isReaderOperationId } from './reader-recovery.js';
 
@@ -80,6 +81,21 @@ function boundArgs(uploadRef, sourceFingerprint, sourceDigest) {
     throw new Error('Invalid approved file identity or content digest.');
   }
   return [...scopedArgs(uploadRef), '--source-fingerprint', sourceFingerprint, '--source-digest', sourceDigest];
+}
+
+export async function supportsLocalUploadKey(apiKey) {
+  if (isDeviceKey(apiKey)) return true;
+  try {
+    const { CUE_LOCAL_API_KEY_SUPPORTED } = await import('@cueai/omni-reader-mcp/dist/cue-reader-control.js');
+    return CUE_LOCAL_API_KEY_SUPPORTED === true;
+  } catch {
+    return false;
+  }
+}
+
+export async function supportsExactFile() {
+  const security = await import('@cueai/omni-reader-mcp/dist/path-security.js');
+  return security.CUE_LOCAL_EXACT_FILE_SUPPORTED === true;
 }
 
 export async function requireFileIdentitySupport() {
@@ -168,10 +184,8 @@ async function deliverOperation(call, outcome, operationId, detail) {
 }
 
 export async function parseLocalFile(source) {
-  const { path, workspace, approvedRoot, metadata, sourceFingerprint, sourceDigest, uploadRef, detail, apiKey, waitMs, onOperation } = source;
+  const { path, workspace: cwd, metadata, sourceFingerprint, sourceDigest, uploadRef, detail, apiKey, waitMs, onOperation } = source;
   const args = boundArgs(uploadRef, sourceFingerprint, sourceDigest);
-  const useApprovedRootAsCwd = approvedRoot?.includes(delimiter);
-  const cwd = useApprovedRootAsCwd ? approvedRoot : workspace;
   const { preparePrivateArtifactRoot, selectArtifactRoot } = await import('@cueai/omni-reader-mcp/dist/artifact-store.js');
   const selection = await selectArtifactRoot({ ...artifactOptions(), projectDirectory: cwd });
   const canonicalRoot = await preparePrivateArtifactRoot(selection.rootDirectory, cwd);
@@ -183,8 +197,7 @@ export async function parseLocalFile(source) {
     }
   };
   await saveOperation(null);
-  const env = { CUE_API_KEY: apiKey, OMNI_CACHE_DIR: canonicalRoot };
-  if (approvedRoot && !useApprovedRootAsCwd) env.OMNI_ALLOWED_ROOTS = approvedRoot;
+  const env = { CUE_API_KEY: apiKey, OMNI_CACHE_DIR: canonicalRoot, CUE_LOCAL_SOURCE_PATH: path };
   return withBridge({ args, cwd, env, waitMs }, async (call) => {
     if (!(await sameLocalSource(source))) {
       throw Object.assign(new Error('The approved file changed.'), { code: 'local_file_changed' });

@@ -18,6 +18,26 @@ const completed = {
   },
 };
 
+test('keeps the answer but drops unverified charges without fetching again in no-wait mode', async () => {
+  for (const billing of [
+    { status: 'pending', credits_charged: '0' },
+    { status: 'settled', credits_charged: 'invalid' },
+    { status: 'unavailable', credits_charged: '5.00' },
+  ]) {
+    const calls = [];
+    const result = await runSearch(['--task', active.id, '--no-wait', '--json'], {
+      apiKey, fetch: async url => {
+        calls.push(url.pathname);
+        return Response.json({ ...completed, billing });
+      },
+    });
+    const output = JSON.parse(result.stdout);
+    assert.deepEqual(output.result, completed.result);
+    assert.deepEqual(output.billing, { status: 'unavailable' });
+    assert.deepEqual(calls, ['/api/v1/cue/tasks/' + active.id]);
+  }
+});
+
 test('prints offline Search Usage through the installed entrypoint', () => {
   const entrypoint = fileURLToPath(new URL('../bin/cue.js', import.meta.url));
   const result = spawnSync(process.execPath, [entrypoint, 'search', '--help'], { encoding: 'utf8', env: {} });

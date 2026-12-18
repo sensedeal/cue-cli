@@ -3,8 +3,8 @@ import { parseArgs, stripVTControlCharacters } from 'node:util';
 
 import { failure, isTaskId, pollTaskSnapshot, requestTaskSnapshot, taskProgressReporter } from './api.js';
 import { taskCredential } from './credentials.js';
-import { addTaskCredits } from './credit.js';
-import { researchInteraction, researchResponse, scheduleResponse } from './research-interaction.js';
+import { addTaskCredits, withValidatedBilling } from './credit.js';
+import { researchInteraction, researchResponse, scheduleResponse, selectedSchedule } from './research-interaction.js';
 import { researchReportBody } from './research-report.js';
 import { researchScheduleIntent } from './research-schedule-intent.js';
 import { scheduleCreationIntent, scheduleUsage } from './research-schedule-create-intent.js';
@@ -31,6 +31,7 @@ Schedule management examples:
   cue research "查看计划「投顾早报」今天的历史" --json
   cue research "暂停计划「投顾早报」"
   cue research "恢复计划「投顾早报」"
+For schedule_ambiguous, send action "select_schedule" and the chosen entry's interaction_id on stdin.
 
 Schedule creation (one independent plan):
   ${scheduleUsage}
@@ -97,6 +98,7 @@ export function showChoices(confirmation) {
 }
 
 function render(snapshot, json, interactionKey) {
+  snapshot = withValidatedBilling(snapshot);
   const exitCode = terminalErrors.includes(snapshot.status) ? 1 : 0;
   if (json) {
     const result = interactionKey && snapshot.status === 'needs_confirmation'
@@ -193,6 +195,14 @@ export async function runResearch(args, {
   if (responding) {
     try {
       const input = await readInput();
+      const selection = independentSchedules && selectedSchedule(input, key);
+      if (selection) {
+        if (!selection.selected) return failure(json, 2, 'invalid_schedule_interaction',
+          'Choose an offered schedule using the same Cue credential.');
+        return runResearchSchedule(selection, {
+          request, key, sendTask: send, json, independentSchedules, now: () => selection.requestedAt,
+        });
+      }
       const scheduleApproval = scheduleResponse(input, key);
       if (scheduleApproval) {
         if (!scheduleApproval.draftId) return failure(json, 2, 'invalid_schedule_interaction',

@@ -1,6 +1,7 @@
 import { stripVTControlCharacters } from 'node:util';
 
 import { failure, isTaskId, requestCueJson } from './api.js';
+import { scheduleSelection } from './research-interaction.js';
 
 const path = 'research/schedules';
 const clean = value => stripVTControlCharacters(value).replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu, ' ');
@@ -236,12 +237,14 @@ async function writeSchedule(send, read, resource, isSelected, schedule, { actio
     : { ...result, stderr: message + '\n' + mutationText(refreshed.data, ref) };
 }
 
-export async function runResearchSchedule(intent, { request, key, sendTask, renderTask, json, chooseSchedule, now, independentSchedules }) {
+export async function runResearchSchedule(intent, options) {
+  const { request, key, json, chooseSchedule, now, independentSchedules } = options;
+  const send = (resource, params = {}) => requestCueJson(request, key, resource, params);
+  if (intent.selected) return followSchedule(intent.selected, intent, send, options);
   const { action, name, buddy } = intent;
   if (!name && ['pause', 'resume', 'history'].includes(action) && !buddy) {
     return failure(json, 2, 'schedule_name_required', 'Enter the schedule name or buddy.');
   }
-  const send = (resource, options = {}) => requestCueJson(request, key, resource, options);
   const matches = await readPages(send, path, { name, buddy },
     schedule => (independentSchedules && schedule?.kind === 'group') || isSchedule(schedule));
   if (matches.status) return scheduleFailure(json, matches);
@@ -263,13 +266,23 @@ export async function runResearchSchedule(intent, { request, key, sendTask, rend
     if (!selected) {
       const message = 'Several schedules match. Choose a schedule or specify its name and buddy.';
       const result = failure(json, 1, 'schedule_ambiguous', message);
-      return json ? { ...result, stdout: JSON.stringify({ ...JSON.parse(result.stdout), choices: candidates }) }
-        : { ...result, stderr: message + '\n' + showScheduleChoices(candidates) };
+      if (!json) return { ...result, stderr: message + '\n' + showScheduleChoices(candidates) };
+      const requestedAt = now();
+      const choices = independentSchedules ? candidates.map(candidate => ({
+        ...candidate, interaction_id: scheduleSelection(candidate, intent, key, requestedAt),
+      })) : candidates;
+      return { ...result, stdout: JSON.stringify({ ...JSON.parse(result.stdout), choices }) };
     }
   }
+  return followSchedule(selected, intent, send, options);
+}
+
+async function followSchedule(selected, intent, send, { sendTask, renderTask, json, now, independentSchedules }) {
+  const { action, name } = intent;
+  const namedWrite = independentSchedules && name && ['pause', 'resume'].includes(action);
   const resource = path + '/' + encodeURIComponent(selected.schedule_id);
   const isSelected = data => isSchedule(data) && data.schedule_id === selected.schedule_id
-    && (!independentSchedules || data.kind === 'single') && (!namedWrite || matchesName(data));
+    && (!independentSchedules || data.kind === 'single') && (!namedWrite || data.name.toLowerCase() === name.toLowerCase());
   const read = async () => {
     const response = await send(resource);
     return response.status || isSelected(response.data) ? response : invalid;
@@ -277,6 +290,10 @@ export async function runResearchSchedule(intent, { request, key, sendTask, rend
   const current = await read();
   if (current.status) return scheduleFailure(json, current);
   const schedule = current.data;
+  if (intent.selected && (schedule.revision !== selected.revision || schedule.name !== selected.name
+    || schedule.timezone !== selected.timezone)) {
+    return failure(json, 1, 'schedule_revision_conflict', 'The schedule changed. Review it before choosing again.');
+  }
 
   if (action === 'detail') return success(json, schedule, json ? undefined : scheduleDetail(schedule));
   if (action === 'history') return readHistory(send, sendTask, renderTask, resource, schedule, intent.date, now, json);

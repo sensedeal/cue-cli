@@ -1,6 +1,7 @@
 import { parseArgs } from 'node:util';
 
 import { apiBase, failure } from './api.js';
+import { deviceAuthorizationHint } from './credentials.js';
 
 const usage = `Usage:
   cue login keys [--json]
@@ -59,7 +60,8 @@ export async function runLoginKeys(args, { loadCredential, authorize, fetch: req
   }
   const apiKey = credential?.apiKey ?? '';
   if (!deviceKey.test(apiKey)) {
-    return failure(json, 3, 'device_credentials_required', 'Use Cue device authorization to list Key metadata.');
+    return failure(json, 3, 'device_credentials_required',
+      'Use Cue device authorization to list Key metadata.' + deviceAuthorizationHint(credential?.source));
   }
 
   const invalid = () => failure(json, 1, 'invalid_response', 'Cue returned invalid Key metadata.');

@@ -1,14 +1,9 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { access, open, realpath, stat } from 'node:fs/promises';
-import { dirname, isAbsolute, relative, sep } from 'node:path';
+import { dirname, isAbsolute, sep } from 'node:path';
 
 import { failure, requestCueJson } from './api.js';
-
-function isInside(root, path) {
-  const name = relative(root, path);
-  return name !== '..' && !name.startsWith('..' + sep) && !isAbsolute(name);
-}
 
 function descriptorIdentity(details) {
   return [details.dev, details.ino, details.size, details.mtimeNs, details.ctimeNs].join(':');
@@ -34,14 +29,14 @@ async function contentDigest(opened) {
 
 async function approveUpload(file, json, prepareParse) {
   const changed = () => failure(json, 2, 'local_file_changed', 'The approved file changed before registration.');
-  let openAllowedFile;
+  let openAllowedFile, assertCueLocalMediaType;
   try {
-    ({ openAllowedFile } = await import('@cueai/omni-reader-mcp/dist/path-security.js'));
+    ({ openAllowedFile, assertCueLocalMediaType } = await import('@cueai/omni-reader-mcp/dist/path-security.js'));
   } catch {
     return failure(json, 1, 'local_bridge_unavailable', 'The installed Reader Bridge could not check this file.');
   }
   try {
-    const { path, workspace, approvedRoot, identity } = file;
+    const { path, identity } = file;
     if (!(await sameLocalSource(file))) return changed();
     // Keep access to the very handle the Bridge checks and uses for its stream.
     let handle;
@@ -49,13 +44,17 @@ async function approveUpload(file, json, prepareParse) {
       realpath,
       stat: candidate => stat(candidate, { bigint: true }),
       async open(candidate, flags) {
+        // Never open a sibling, even if the selected path changed during resolution.
+        if (candidate !== path) throw new Error('Unexpected Reader source.');
         handle = await open(candidate, flags);
         return handle;
       },
     };
-    const opened = await openAllowedFile(path, { workspace, extraRoots: approvedRoot ? [approvedRoot] : [], fileSystem });
+    // This in-process check uses the exact-file opener above. No parent directory
+    // is passed to the Bridge process as an additional allowed root.
+    const opened = await openAllowedFile(path, { workspace: dirname(path), exactFile: path, fileSystem });
     try {
-      // Match the Bridge descriptor to the file whose identity was checked before consent.
+      // Match the Bridge descriptor to the file whose identity was checked at selection.
       const fingerprint = 'sha256:' + createHash('sha256').update(identity).digest('hex');
       if (opened.sourceFingerprint !== fingerprint) return changed();
       if (opened.size === 0) return failure(json, 2, 'invalid_local_file', 'Reader cannot parse an empty file.');
@@ -64,6 +63,11 @@ async function approveUpload(file, json, prepareParse) {
       } catch {
         return failure(json, 1, 'local_bridge_identity_unsupported', 'Local files require an installed Reader Bridge with file identity checks and approved content digest support. Update Cue CLI to a release that includes this support.');
       }
+      // Use the direct-upload policy before hashing the file or starting a task.
+      if (typeof assertCueLocalMediaType !== 'function') {
+        return failure(json, 1, 'local_bridge_media_unsupported', 'Update Cue CLI to check supported file types before uploading.');
+      }
+      assertCueLocalMediaType(opened.safeExtension, opened.contentType);
       const sameDescriptor = async () => handle && descriptorIdentity(await handle.stat({ bigint: true })) === identity;
       if (!(await sameDescriptor())) return changed();
       const sourceDigest = await contentDigest(opened);
@@ -91,31 +95,23 @@ async function approveUpload(file, json, prepareParse) {
   }
 }
 
-export async function checkLocalSource(input, { cwd, json, confirmLocalFile, prepareParse }) {
-  let workspace, path, identity;
+export async function checkLocalSource(input, { cwd, json, prepareParse }) {
+  let workspace, selectedPath, path, identity;
   try {
     workspace = await realpath(cwd ?? process.cwd());
-    path = await realpath(isAbsolute(input) ? input : workspace + sep + input);
+    selectedPath = isAbsolute(input) ? input : workspace + sep + input;
+    path = await realpath(selectedPath);
     identity = await fileIdentity(path);
   } catch {
     return failure(json, 2, 'invalid_local_file', 'Enter the path to one readable regular file.');
   }
-  const inside = isInside(workspace, path);
-  if (!inside) {
-    if (json || !confirmLocalFile) {
-      return failure(json, 2, 'local_confirmation_required', 'Run Reader in an interactive terminal without --json to approve this file outside the current workspace.');
-    }
-    if (!(await confirmLocalFile(path))) {
-      return failure(json, 2, 'local_permission_declined', 'Local file permission was declined.');
-    }
-  }
-  return approveUpload({ path, workspace, identity, approvedRoot: inside ? undefined : dirname(path) }, json, prepareParse);
+  return approveUpload({ path, selectedPath, workspace, identity }, json, prepareParse);
 }
 
-export async function sameLocalSource({ path, workspace, identity }) {
+export async function sameLocalSource({ path, selectedPath, workspace, identity }) {
   try {
-    return await realpath(workspace) === workspace && await realpath(path) === path
-      && await fileIdentity(path) === identity;
+    return await realpath(workspace) === workspace && await realpath(selectedPath) === path
+      && await realpath(path) === path && await fileIdentity(path) === identity;
   } catch {
     return false;
   }

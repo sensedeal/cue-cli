@@ -11,6 +11,37 @@ function sign(apiKey, encoded, purpose = 'cue:research:confirmation:v1\0') {
 }
 
 const schedulePurpose = 'cue:research:schedule-confirmation:v1\0';
+const selectionPurpose = 'cue:research:schedule-selection:v1\0';
+
+// Sign each choice separately so a long list never has to travel back on stdin.
+export function scheduleSelection(schedule, intent, apiKey, requestedAt) {
+  const { schedule_id: id, revision, name, timezone } = schedule;
+  const encoded = Buffer.from(JSON.stringify([id, revision, name, timezone, intent.action, intent.date, requestedAt])).toString('base64url');
+  return 'selection_' + encoded + '.' + sign(apiKey, encoded, selectionPurpose);
+}
+
+export function selectedSchedule(input, apiKey) {
+  if (typeof input !== 'string' || Buffer.byteLength(input) > maxInputBytes) return undefined;
+  let response;
+  try {
+    response = JSON.parse(input);
+  } catch {
+    return undefined;
+  }
+  if (response?.action !== 'select_schedule') return undefined;
+  if (Object.keys(response).length !== 2 || typeof response.interaction_id !== 'string') return {};
+  const match = /^selection_([a-zA-Z0-9_-]+)\.([a-zA-Z0-9_-]{43})$/.exec(response.interaction_id);
+  if (!match) return {};
+  const [, encoded, signature] = match;
+  if (!timingSafeEqual(Buffer.from(signature), Buffer.from(sign(apiKey, encoded, selectionPurpose)))) return {};
+  try {
+    const [id, revision, name, timezone, action, date, requestedAt] = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+    if (!isTaskId(id) || !['pause', 'resume', 'history', 'detail'].includes(action) || !Number.isFinite(requestedAt)) return {};
+    return { selected: { schedule_id: id, revision, name, timezone }, action, date, requestedAt };
+  } catch {
+    return {};
+  }
+}
 
 export function isScheduleDraftId(value) {
   return typeof value === 'string' && value.length === 38 && /^draft_[0-9a-f]{32}$/u.test(value);
