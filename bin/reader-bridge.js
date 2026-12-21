@@ -213,7 +213,11 @@ async function deliverOperation(call, readStatus, outcome, operationId, detail) 
     throw new Error('Bridge did not complete the parse.');
   }
   const result = await readerResult(call, outcome.result, detail);
-  return outcome.status === 'cleanup_pending' ? { ...result, delivery_status: 'cleanup_pending' } : result;
+  return {
+    ...result,
+    ...(outcome.billing === undefined ? {} : { billing: outcome.billing }),
+    ...(outcome.status === 'cleanup_pending' ? { delivery_status: 'cleanup_pending' } : {}),
+  };
 }
 
 export async function parseLocalFile(source) {

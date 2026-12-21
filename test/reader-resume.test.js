@@ -82,13 +82,15 @@ test('records the operation before continuing the foreground parse and resumes a
       assert.equal(path, undefined);
       assert.equal(sourceFingerprint, undefined);
       assert.equal(sourceDigest, undefined);
-      return result;
+      return { ...result, billing: { credits_charged: 0, credits_remaining: 10 } };
     },
   });
   const first = await resume();
   const second = await resume();
   assert.equal(first.exitCode, 0, first.stdout);
-  assert.deepEqual(JSON.parse(first.stdout), { ...accepted, status: 'completed', result });
+  assert.deepEqual(JSON.parse(first.stdout), {
+    ...accepted, status: 'completed', result, billing: { status: 'settled', credits_charged: '0.0000' },
+  });
   assert.deepEqual(second, first);
   assert.deepEqual(events, ['authorized task query', 'original Bridge operation', 'authorized task query', 'original Bridge operation']);
   assert.deepEqual(calls, Array(2).fill(['GET', '/api/v1/cue/tasks/' + accepted.id, 'Bearer ' + owner]));

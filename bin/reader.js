@@ -101,8 +101,15 @@ function localFailure(snapshot, json, code, message, retryable = true) {
   return json ? { exitCode: 1, stdout: JSON.stringify({ ...snapshot, error }) } : { exitCode: 1, stderr: error.message };
 }
 
-function renderLocalResult(snapshot, result, json) {
+function renderLocalResult(snapshot, { billing, ...result }, json) {
   const completed = { ...snapshot, status: 'completed', result };
+  const charged = billing?.credits_charged;
+  const amount = typeof charged === 'number' && Number.isFinite(charged) && charged >= 0
+    ? charged.toFixed(4) : undefined;
+  if (isCreditAmount(amount) && Number(amount) === charged
+    && !(snapshot.billing?.status === 'settled' && isCreditAmount(snapshot.billing.credits_charged))) {
+    completed.billing = { status: 'settled', credits_charged: amount };
+  }
   if (!validSnapshot(completed)) throw new Error('Invalid local result.');
   const output = render(completed, json);
   if (!json) {

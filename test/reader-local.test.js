@@ -103,6 +103,32 @@ test('registers the authorized file using the PDF contract and binds the origina
   assert.equal(deliveryConfirmed, true);
 });
 
+test('displays the completed local operation charge in the task billing output', async (t) => {
+  const { cwd } = await fixture(t);
+  const options = {
+    cwd, apiKey, fetch: mockControl([]),
+    parseLocalFile: async () => ({ ...parsed, billing: { credits_charged: 0.1234, credits_remaining: 10 } }),
+  };
+  const json = await runReader(['inside.pdf', '--json'], options);
+  assert.deepEqual(JSON.parse(json.stdout), {
+    ...accepted, status: 'completed', result: parsed, billing: { status: 'settled', credits_charged: '0.1234' },
+  });
+  const text = await runReader(['inside.pdf'], options);
+  assert.match(text.stdout, /Credits charged: 0\.1234/);
+  assert.doesNotMatch(text.stdout, /Available credits/);
+});
+
+test('keeps the result usable without projecting invalid local billing facts', async (t) => {
+  const { cwd } = await fixture(t);
+  for (const amount of [-1, Number.NaN, '0.1234', 0.00001]) {
+    const output = await runReader(['inside.pdf', '--json'], {
+      cwd, apiKey, fetch: mockControl([]),
+      parseLocalFile: async () => ({ ...parsed, billing: { credits_charged: amount } }),
+    });
+    assert.deepEqual(JSON.parse(output.stdout), { ...accepted, status: 'completed', result: parsed });
+  }
+});
+
 test('fails closed before authorization with a legacy Bridge without approved digest support', async (t) => {
   const { cwd } = await fixture(t);
   const legacyReader = await loadReaderWithLegacyBridge();
