@@ -211,3 +211,23 @@ test('rejects URLs containing embedded credentials before any authorization or r
   assert.equal(JSON.parse(result.stdout).error.code, 'invalid_url');
   assert.ok(!result.stdout.includes(input));
 });
+
+test('unsupported URL detail never starts authorization or falls back to a text parse', async () => {
+  for (const level of ['grounded', 'layout']) {
+    const result = await runReader([source, '--detail', level, '--json'], {
+      authorize: () => assert.fail('Unexpected login'), fetch: () => assert.fail('Unexpected request'),
+    });
+    assert.equal(result.exitCode, 2);
+    const { error } = JSON.parse(result.stdout);
+    assert.equal(error.code, 'unsupported_reader_detail');
+    assert.equal(error.retryable, false);
+  }
+});
+
+test('rejects an insecure source URL before registration', async () => {
+  const result = await runReader(['http://example.com/sample', '--json'], {
+    apiKey, fetch: () => assert.fail('Unexpected request'),
+  });
+  assert.equal(result.exitCode, 2);
+  assert.equal(JSON.parse(result.stdout).error.code, 'invalid_url');
+});

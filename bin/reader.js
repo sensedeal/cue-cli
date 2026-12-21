@@ -8,7 +8,7 @@ import { checkLocalSource, requestUploadReference, sameLocalSource } from './rea
 import { findReaderOperation, rememberReaderOperation } from './reader-recovery.js';
 
 const usage = `Usage:
-  cue reader <URL> [--detail <level>] [--no-wait] [--json]
+  cue reader <URL> [--detail text] [--no-wait] [--json]
   cue reader <PATH> [--detail <level>] [--json]
   cue reader --task <ID> [--no-wait] [--json]
 
@@ -17,7 +17,8 @@ Specify one local file to upload it to Cue. No directory access is granted.
 
 Options:
   -h, --help        Show this help.
-  --detail <level>  Request text, grounded, or layout where available. Default: text.
+  --detail <level>  URLs return text. For local files, request text (default),
+                    grounded for source positions, or layout for supported PDFs.
   --no-wait         Return a URL submission or task query snapshot immediately.
   --json            Write one JSON object to stdout.`;
 
@@ -101,15 +102,40 @@ function localFailure(snapshot, json, code, message, retryable = true) {
   return json ? { exitCode: 1, stdout: JSON.stringify({ ...snapshot, error }) } : { exitCode: 1, stderr: error.message };
 }
 
-function renderLocalResult(snapshot, { billing, ...result }, json) {
-  const completed = { ...snapshot, status: 'completed', result };
+function withLocalBilling(snapshot, billing) {
   const charged = billing?.credits_charged;
   const amount = typeof charged === 'number' && Number.isFinite(charged) && charged >= 0
     ? charged.toFixed(4) : undefined;
   if (isCreditAmount(amount) && Number(amount) === charged
     && !(snapshot.billing?.status === 'settled' && isCreditAmount(snapshot.billing.credits_charged))) {
-    completed.billing = { status: 'settled', credits_charged: amount };
+    return { ...snapshot, billing: { status: 'settled', credits_charged: amount } };
   }
+  return withValidatedBilling(snapshot);
+}
+
+function localStop(snapshot, json, error) {
+  const code = error?.code;
+  if (code === 'local_operation_expired' || code === 'local_operation_canceled') {
+    const status = code === 'local_operation_expired' ? 'expired' : 'canceled';
+    const message = 'Reader task ' + snapshot.id + ': the original Bridge operation ' + status + '.';
+    return render({ ...withLocalBilling(snapshot, error.billing), status, error: { code, message, retryable: false } }, json);
+  }
+  // A Bridge request can fail before an operation is identified. Keep the server task state.
+  if (code === 'local_detail_unavailable' || code === 'local_bridge_failed') {
+    const message = code === 'local_detail_unavailable'
+      ? 'The requested detail is unavailable. No alternative was submitted.'
+      : 'Bridge could not complete this request. Do not repeat the submission.';
+    const receipt = withLocalBilling(snapshot, error.billing);
+    const output = localFailure(receipt, json, code, message, false);
+    if (!json && receipt.billing?.status === 'settled') {
+      output.stderr += '\n\nCredits charged: ' + receipt.billing.credits_charged;
+    }
+    return output;
+  }
+}
+
+function renderLocalResult(snapshot, { billing, ...result }, json) {
+  const completed = { ...withLocalBilling(snapshot, billing), status: 'completed', result };
   if (!validSnapshot(completed)) throw new Error('Invalid local result.');
   const output = render(completed, json);
   if (!json) {
@@ -141,7 +167,12 @@ export async function runReader(args, {
     : isTaskId(task) && positionals.length === 0 && detail === undefined;
   if (!valid) return failure(json, 2, 'invalid_arguments', 'Enter one URL, one local path, or a task ID. Run cue reader --help.');
   const isLocal = !task && !/^https?:/i.test(source);
-  if (!task && !isLocal && !validUrl(source)) return failure(json, 2, 'invalid_url', 'Enter an HTTP(S) URL without embedded credentials.');
+  if (!task && !isLocal && (!validUrl(source) || !/^https:/i.test(source))) {
+    return failure(json, 2, 'invalid_url', 'Enter a public HTTPS URL without embedded credentials.');
+  }
+  if (!task && !isLocal && detail && detail !== 'text') {
+    return failure(json, 2, 'unsupported_reader_detail', 'URL parsing supports text only. No task was submitted.');
+  }
   if (isLocal && noWait) return failure(json, 2, 'local_handoff_unavailable', 'Local files require a foreground Reader session. Run without --no-wait.');
   let parse = parseLocalFile;
   let bridge;
@@ -169,7 +200,7 @@ export async function runReader(args, {
   }
   const send = options => requestTaskSnapshot(request, key, validSnapshot, options);
   const localDetail = detail ?? 'text';
-  let input = task || isLocal ? undefined : { source: { url: source }, ...(detail && detail !== 'text' ? { detail } : {}) };
+  let input = task || isLocal ? undefined : { source: { url: source } };
   let reservation;
   if (!task && reserveSubmission) {
     try {
@@ -212,10 +243,8 @@ export async function runReader(args, {
         if (error?.code === 'local_resume_bridge_unsupported') {
           return localFailure(initialSnapshot, json, error.code, 'Use a Cue CLI release whose bundled Reader Bridge supports recovery before the first response, then retry this task.');
         }
-        if (error?.code === 'local_operation_expired' || error?.code === 'local_operation_canceled') {
-          const status = error.code === 'local_operation_expired' ? 'expired' : 'canceled';
-          return localFailure(initialSnapshot, json, error.code, 'The original Bridge operation ' + status + '.', false);
-        }
+        const stopped = localStop(initialSnapshot, json, error);
+        if (stopped) return stopped;
         return localFailure(initialSnapshot, json, 'local_resume_unavailable', 'The original Bridge operation could not deliver a result.');
       }
     }
@@ -246,6 +275,8 @@ export async function runReader(args, {
       if (error?.code === 'local_recovery_unavailable') {
         return localFailure(snapshot, json, 'local_recovery_unavailable', 'The local Reader recovery record could not be saved.');
       }
+      const stopped = localStop(snapshot, json, error);
+      if (stopped) return stopped;
       const resume = savedBinding ? ' Run cue reader --task ' + snapshot.id + ' to resume.' : ' Repeat the same command to retry the original submission.';
       return localFailure(snapshot, json, 'local_parse_unavailable', 'The local Bridge did not deliver a result.' + resume);
     }

@@ -424,3 +424,50 @@ test('JSON local Reader output remains exact on success and interruption even wi
     retryable: true,
   } }));
 });
+
+for (const status of ['expired', 'canceled']) {
+  test('keeps the original receipt and stops on ' + status + ' during parse and recovery', async t => {
+    const { options } = await fixture(t);
+    const calls = [];
+    const stop = async () => {
+      throw Object.assign(new Error('private Bridge message'), {
+        code: 'local_operation_' + status, billing: { credits_charged: 0 },
+      });
+    };
+    const local = {
+      ...options, fetch: mockFetch(calls),
+      parseLocalFile: async ({ onOperation }) => { await onOperation(operation); return stop(); },
+      resumeLocalOperation: stop,
+    };
+    for (const args of [['./resume.pdf'], ['--task', accepted.id]]) {
+      const response = await runReader([...args, '--json'], local);
+      const body = JSON.parse(response.stdout);
+      assert.equal(response.exitCode, 1);
+      assert.equal(body.id, accepted.id);
+      assert.equal(body.status, status);
+      assert.equal(body.error.code, 'local_operation_' + status);
+      assert.equal(body.error.retryable, false);
+      assert.equal(body.billing.credits_charged, '0.0000');
+      assert.doesNotMatch(body.error.message, /private Bridge|retry|resume\.|Repeat the same/);
+    }
+    assert.deepEqual(calls.map(([method]) => method), ['POST', 'POST', 'GET']);
+  });
+}
+
+test('a local detail refusal keeps the server state without advising a second upload', async t => {
+  const { options } = await fixture(t);
+  const calls = [];
+  const response = await runReader(['./resume.pdf', '--detail', 'layout', '--json'], {
+    ...options, fetch: mockFetch(calls),
+    parseLocalFile: async () => { throw Object.assign(new Error('private'), { code: 'local_detail_unavailable' }); },
+  });
+  const body = JSON.parse(response.stdout);
+  assert.equal(response.exitCode, 1);
+  assert.equal(body.status, accepted.status);
+  assert.equal(body.id, accepted.id);
+  assert.equal(body.error.code, 'local_detail_unavailable');
+  assert.equal(body.error.retryable, false);
+  assert.equal(body.billing, undefined);
+  assert.doesNotMatch(body.error.message, /retry|private|Repeat/);
+  assert.equal(calls.length, 2);
+});

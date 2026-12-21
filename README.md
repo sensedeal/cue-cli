@@ -23,6 +23,8 @@ New local uploads with an API Key require a compatible Omni Reader Bridge. Updat
 
 Running `cue reader ~/Downloads/report.pdf` authorizes Cue to upload just that file for parsing. The workspace limits where an agent can search on its own. You can specify a file outside it, including with `--json`. System and host permissions still apply.
 
+Public HTTPS URLs return text. Local files default to Markdown. Request `--detail grounded` for source positions or `--detail layout` for supported PDFs on the first submission. Keep local parsing in the foreground. If interrupted after receiving a task ID, resume with `cue reader --task <ID>`. To save the body separately from credit details, use `result.text` from the `--json` output when available.
+
 ## Common use cases
 
 - **Search** · `cue search "Which A-share companies released earnings forecasts in the past week?"` finds relevant data and returns a quick answer.

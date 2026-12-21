@@ -23,6 +23,8 @@ cue --version
 
 运行 `cue reader ~/Downloads/年报.pdf` 会直接上传这份文件并解析，脚本加上 `--json` 即可。工作区只约束 Agent 自主查找文件的范围。你可以指定工作区外的文件，系统和宿主的访问权限仍然生效。
 
+公开 HTTPS 链接返回正文。本地文件默认返回 Markdown。需要定位原文时，首次提交就指定 `--detail grounded`，支持版面解析的 PDF 可选 `--detail layout`。本地解析请保持命令运行。中断后如已取得任务编号，用 `cue reader --task <ID>` 续查。保存正文时从 `--json` 输出中取 `result.text`，积分信息单独保留。
+
 ## 常用场景
 
 - **搜索** · `cue search "最近一周有哪些 A 股公司发布了业绩预告？"`，快速查找数据并获取答案。

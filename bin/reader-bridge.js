@@ -24,20 +24,24 @@ async function readArtifact(call, resultId, expectedBytes, cursor, part) {
     throw new Error('Invalid Bridge result reference.');
   }
   const chunks = [];
+  const seen = new Set();
   let bytes = 0;
   do {
+    seen.add(cursor);
     const page = await call('read_result', { result_id: resultId, cursor });
+    checkFailure(page);
     const chunk = page.result;
     if (page.status !== 'completed' || chunk?.result_id !== resultId || chunk.part !== part
       || chunk.result_bytes !== expectedBytes || typeof chunk.text !== 'string'
-      || (part && chunk.offset !== bytes)) {
+      || ((part || chunk.offset !== undefined) && chunk.offset !== bytes)
+      || (chunk.decoded_bytes !== undefined && chunk.decoded_bytes !== Buffer.byteLength(chunk.text))) {
       throw new Error('Invalid Bridge result chunk.');
     }
     chunks.push(chunk.text);
     bytes += Buffer.byteLength(chunk.text);
     const next = chunk.next_cursor;
     if (bytes > expectedBytes || (next !== undefined
-      && (typeof next !== 'string' || !next || next === cursor || !chunk.text))) {
+      && (typeof next !== 'string' || !next || seen.has(next) || !chunk.text))) {
       throw new Error('Invalid Bridge result cursor.');
     }
     cursor = next;
@@ -200,19 +204,43 @@ async function withBridge({ args, cwd, env, waitMs, discoverOperation }, action)
   }
 }
 
-async function deliverOperation(call, readStatus, outcome, operationId, detail) {
+function checkFailure(outcome) {
+  if (outcome.status !== 'failed') return;
+  const code = outcome.error?.code;
+  if (code === 'UNSUPPORTED_DETAIL' || code === 'DETAIL_CAPABILITIES_UNAVAILABLE') {
+    throw Object.assign(new Error('Reader detail unavailable.'), { code: 'local_detail_unavailable' });
+  }
+  if (outcome.error?.retryable === false) {
+    throw Object.assign(new Error('Bridge cannot retry this request.'), { code: 'local_bridge_failed' });
+  }
+}
+
+export async function deliverOperation(call, readStatus, outcome, operationId, detail) {
   while (true) {
+    if (outcome.operation_id === undefined || outcome.operation_id === operationId) checkFailure(outcome);
     if (outcome.operation_id !== operationId) throw new Error('Bridge returned a different operation.');
     if (outcome.status !== 'processing') break;
     outcome = await readStatus(operationId);
   }
   if (outcome.status === 'expired' || outcome.status === 'canceled') {
-    throw Object.assign(new Error('The original Bridge operation ended.'), { code: 'local_operation_' + outcome.status });
+    throw Object.assign(new Error('The original Bridge operation ended.'), {
+      code: 'local_operation_' + outcome.status, billing: outcome.billing,
+    });
   }
   if (outcome.status !== 'completed' && outcome.status !== 'cleanup_pending') {
     throw new Error('Bridge did not complete the parse.');
   }
-  const result = await readerResult(call, outcome.result, detail);
+  let result;
+  try {
+    result = await readerResult(call, outcome.result, detail);
+  } catch (error) {
+    // A result read may fail after Bridge has already returned the original charge.
+    if (error?.code !== 'local_bridge_failed') throw error;
+    throw Object.assign(new Error('Bridge could not deliver the original result.'), {
+      code: error.code,
+      billing: outcome.billing, cause: error,
+    });
+  }
   return {
     ...result,
     ...(outcome.billing === undefined ? {} : { billing: outcome.billing }),
@@ -243,6 +271,7 @@ export async function parseLocalFile(source) {
     if (outcome.status === 'failed' && sourceChangedErrors.includes(outcome.error?.code)) {
       throw Object.assign(new Error('The approved file changed.'), { code: 'local_file_changed' });
     }
+    checkFailure(outcome);
     const operationId = outcome.operation_id;
     if (!isReaderOperationId(operationId)) throw new Error('Bridge did not identify the original operation.');
     await saveOperation(operationId);
@@ -277,6 +306,7 @@ export async function resumeLocalOperation(binding) {
       if (outcome.status === 'failed' && outcome.error?.code === 'OPERATION_NOT_CONFIRMED') {
         throw Object.assign(new Error('The original Bridge operation is not confirmed.'), { code: 'local_operation_not_confirmed' });
       }
+      checkFailure(outcome);
       const discovered = outcome.operation_id;
       if (!isReaderOperationId(discovered)) throw new Error('Bridge did not identify the original operation.');
       await onDiscoveredOperation(discovered);

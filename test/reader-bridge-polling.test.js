@@ -3,7 +3,7 @@ import { getEventListeners } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 
-import { operationStatusReader, requestWithSignal } from '../bin/reader-bridge.js';
+import { deliverOperation, operationStatusReader, requestWithSignal } from '../bin/reader-bridge.js';
 
 const operationId = 'op_original_reader';
 const processing = { status: 'processing', operation_id: operationId };
@@ -117,4 +117,69 @@ test('completed RPC signals are not retained by the shared deadline and only an 
   assert.equal(cancellations, 1);
   assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
   await assert.rejects(requestWithSignal(controller.signal, () => assert.fail('RPC started after deadline')), reason);
+});
+
+test('reads a complete Markdown artifact from byte zero even while cleanup is pending', async () => {
+  const chunks = ['# 标题\n\n', '<table><tr><td>甲</td></tr></table>'];
+  const result = { kind: 'artifact', result_id: 'original', result_bytes: Buffer.byteLength(chunks.join('')),
+    preview: '# 标题', next_cursor: 'after-preview' };
+  const calls = [];
+  const output = await deliverOperation(async (tool, args) => {
+    calls.push([tool, args.result_id, args.cursor]);
+    return { status: 'completed', result: { result_id: result.result_id, result_bytes: result.result_bytes,
+      text: chunks[calls.length - 1], ...(calls.length === 1 ? { next_cursor: 'next' } : {}) } };
+  }, assert.fail, { ...complete, status: 'cleanup_pending', result }, operationId, 'text');
+  assert.deepEqual(calls, [['read_result', 'original', undefined], ['read_result', 'original', 'next']]);
+  assert.equal(output.text, chunks.join(''));
+  assert.equal(output.delivery_status, 'cleanup_pending');
+});
+
+test('rejects cursor cycles even if the final byte count would match', async () => {
+  const result = { kind: 'artifact', result_id: 'original', result_bytes: 4 };
+  let i = 0;
+  const read = async () => ({ status: 'completed', result: {
+    result_id: result.result_id, result_bytes: 4, text: 'x', next_cursor: ['a', 'b', 'a'][i++],
+  } });
+  await assert.rejects(deliverOperation(read, assert.fail, { ...complete, result }, operationId, 'text'), /cursor/);
+  assert.equal(i, 3);
+});
+
+test('keeps terminal billing only for the matching operation', async () => {
+  const ended = { status: 'expired', operation_id: operationId, billing: { credits_charged: 1.25 } };
+  await assert.rejects(deliverOperation(assert.fail, assert.fail, ended, operationId, 'text'),
+    { code: 'local_operation_expired', billing: ended.billing });
+  await assert.rejects(deliverOperation(assert.fail, assert.fail, ended, 'other', 'text'), /different operation/);
+});
+
+test('stops on detail refusal and nonretryable failures without an operation id', async () => {
+  for (const [code, expected] of [['UNSUPPORTED_DETAIL', 'local_detail_unavailable'],
+    ['DETAIL_CAPABILITIES_UNAVAILABLE', 'local_detail_unavailable'], ['OTHER', 'local_bridge_failed']]) {
+    const failed = { status: 'failed', error: { code, retryable: false } };
+    await assert.rejects(deliverOperation(assert.fail, assert.fail, failed, operationId, 'layout'), { code: expected });
+  }
+});
+
+test('a failed artifact read preserves a charge and never delivers preview text', async () => {
+  const result = { kind: 'artifact', result_id: 'original', result_bytes: 100, preview: 'partial' };
+  const billing = { credits_charged: 1.25 };
+  const read = async () => ({ status: 'failed', error: { code: 'RESULT_EXPIRED', retryable: false } });
+  await assert.rejects(deliverOperation(read, assert.fail, { ...complete, billing, result }, operationId, 'text'),
+    { code: 'local_bridge_failed', billing });
+});
+
+test('checks UTF-8 byte offsets and sizes before combining text with grounding', async () => {
+  const text = '甲';
+  const evidence = { pages: [{ page: 1 }] };
+  const result = { kind: 'bundle', detail: 'grounded', result_id: 'original', parts: {
+    content: { part: 'content', result_bytes: 3, storage: { kind: 'artifact', next_cursor: 'start' } },
+    grounding: { part: 'grounding', storage: { kind: 'inline', value: evidence } },
+  } };
+  const read = change => async () => ({ status: 'completed', result: {
+    result_id: 'original', result_bytes: 3, part: 'content', offset: 0, decoded_bytes: 3, text, ...change,
+  } });
+  const deliver = change => deliverOperation(read(change), assert.fail, { ...complete, result }, operationId, 'grounded');
+  assert.deepEqual(await deliver(), { text, grounding: evidence, detail: 'grounded', media_type: 'text/markdown' });
+  for (const change of [{ decoded_bytes: 1 }, { offset: 1 }, { part: 'grounding' }, { result_id: 'other' }]) {
+    await assert.rejects(deliver(change), /chunk/);
+  }
 });
