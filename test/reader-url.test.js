@@ -212,16 +212,48 @@ test('rejects URLs containing embedded credentials before any authorization or r
   assert.ok(!result.stdout.includes(input));
 });
 
-test('unsupported URL detail never starts authorization or falls back to a text parse', async () => {
-  for (const level of ['grounded', 'layout']) {
-    const result = await runReader([source, '--detail', level, '--json'], {
-      authorize: () => assert.fail('Unexpected login'), fetch: () => assert.fail('Unexpected request'),
-    });
-    assert.equal(result.exitCode, 2);
-    const { error } = JSON.parse(result.stdout);
-    assert.equal(error.code, 'unsupported_reader_detail');
-    assert.equal(error.retryable, false);
-  }
+const bundleType = 'application/vnd.cue.omni-result-bundle+json; version=1';
+
+for (const detail of ['grounded', 'layout']) {
+  test('submits ' + detail + ' for HTTPS once and resumes the original result bundle', async () => {
+    const bundle = { protocol_version: 'omni.result_bundle.v1', detail,
+      content: { text: '# Source' }, grounding: { value: { detail, segments: [] } } };
+    const snapshot = { ...completed, result: { media_type: bundleType, detail, text: JSON.stringify(bundle) } };
+    const calls = [];
+    const opts = { apiKey, fetch: async (url, r) => {
+      calls.push([r.method, url.pathname]);
+      if (r.method === 'GET') return Response.json(snapshot);
+      assert.deepEqual(JSON.parse(r.body).input, { source: { url: source }, detail });
+      return Response.json(pending, { status: 202 });
+    } };
+    const start = await runReader([source, '--detail', detail, '--json', '--no-wait'], opts);
+    assert.equal(JSON.parse(start.stdout).id, pending.id);
+    const read = await runReader(['--task', pending.id, '--json', '--no-wait'], opts);
+    assert.deepEqual(JSON.parse(read.stdout), snapshot);
+    assert.deepEqual(calls, [['POST', '/api/v1/cue/tasks'], ['GET', '/api/v1/cue/tasks/task_reader']]);
+    const result = await runReader(['--task', pending.id, '--no-wait'], opts);
+    assert.equal(result.stdout, '# Source\n\nCredits charged: 2');
+  });
+}
+
+test('supports inline bundle markdown and rejects malformed or mismatched results', async () => {
+  const data = { protocol_version: 'omni.result_bundle.v1', detail: 'layout', markdown: 'Body' };
+  const read = text => runReader(['--task', pending.id, '--no-wait'], { apiKey,
+    fetch: async () => Response.json({ ...completed, result: { media_type: bundleType, detail: 'layout', text } }) });
+  assert.match((await read(JSON.stringify(data))).stdout, /^Body/);
+  for (const text of ['{', 'null', '{}', JSON.stringify({ ...data, detail: 'grounded' }),
+    JSON.stringify({ ...data, protocol_version: 'unknown' })]) assert.equal((await read(text)).exitCode, 1);
+});
+
+test('never falls back to text when a service rejects a requested URL detail', async () => {
+  let calls = 0;
+  const result = await runReader([source, '--detail', 'layout', '--json'], { apiKey, fetch: async () => {
+    calls++;
+    return Response.json({ error: { code: 'unsupported_reader_detail' } }, { status: 422 });
+  } });
+  assert.equal(calls, 1);
+  assert.equal(JSON.parse(result.stdout).error.code, 'unsupported_reader_detail');
+  assert.equal(result.exitCode, 2);
 });
 
 test('rejects an insecure source URL before registration', async () => {
