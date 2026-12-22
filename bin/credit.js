@@ -1,6 +1,6 @@
 import { parseArgs } from 'node:util';
 
-import { apiBase, failure } from './api.js';
+import { apiBase, failure, isTaskId } from './api.js';
 import { commandCredential } from './credentials.js';
 
 const usage = `Usage:
@@ -46,6 +46,17 @@ function formatBilling(billing) {
   return undefined;
 }
 
+export function appendCredits(lines, { id, billing, balance }) {
+  if (billing) {
+    lines.push('', formatBilling(billing));
+    if (billing.status !== 'settled' && isTaskId(id)) {
+      lines.push('Check charge: cue credit usage --task ' + id);
+    }
+  }
+  if (balance?.status === 'available') lines.push('Available credits: ' + balance.balance);
+  else if (balance) lines.push('Credit balance is unavailable.');
+}
+
 export function withValidatedBilling(snapshot) {
   if (snapshot.billing === undefined || formatBilling(snapshot.billing)) return snapshot;
   return { ...snapshot, billing: { status: 'unavailable' } };
@@ -61,7 +72,8 @@ export async function addTaskCredits(snapshot, request, apiKey) {
   const usage = billing?.exitCode === 0 ? JSON.parse(billing.stdout) : undefined;
   return withValidatedBilling({
     ...snapshot,
-    billing: usage && usage.kind === snapshot.kind ? usage.billing : snapshot.billing ?? { status: 'unavailable' },
+    billing: usage && usage.kind === snapshot.kind && (!snapshot.resolved_kind || usage.resolved_kind === snapshot.resolved_kind)
+      ? usage.billing : snapshot.billing ?? { status: 'unavailable' },
     balance: balance.exitCode === 0 ? { ...JSON.parse(balance.stdout), status: 'available' } : { status: 'unavailable' },
   });
 }
@@ -89,7 +101,7 @@ export async function runCredit(args, { apiKey, loadCredential, fetch: request =
 
   const balance = positionals.length === 0 && task === undefined;
   const billing = positionals.length === 1 && positionals[0] === 'usage'
-    && task?.trim() && !['.', '..'].includes(task);
+    && isTaskId(task);
   if (!balance && !billing) {
     return failure(json, 2, 'invalid_arguments', 'Invalid credit usage. Run cue credit --help.');
   }
@@ -117,7 +129,8 @@ export async function runCredit(args, { apiKey, loadCredential, fetch: request =
     }
 
     const data = await response.json().catch(() => undefined);
-    const matchesTask = data?.task_id === task && ['search', 'research', 'reader'].includes(data?.kind);
+    const matchesTask = data?.task_id === task && ['search', 'research', 'reader'].includes(data?.kind)
+      && (!Object.hasOwn(data, 'resolved_kind') || data.resolved_kind === data.kind);
     const display = balance ? formatBalance(data) : matchesTask ? formatBilling(data.billing) : undefined;
     if (display === undefined) {
       return failure(json, 1, 'invalid_response', 'Cue returned an invalid credit response.');

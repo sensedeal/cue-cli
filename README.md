@@ -6,12 +6,14 @@ Use [Cue](https://cuecue.cn) in your terminal to search for data, generate resea
 
 ## Install or upgrade
 
-Requires Node.js 20.12 or later. Once version 2.0.0 is available on npm, use the same command for a first-time global install or an upgrade from 1.1.0:
+Requires Node.js 20.12 or later. Use the same command for a first-time global install or an upgrade from 1.1.0:
 
 ```sh
 npm install --global @cueai/cue-cli@2.0.0
 cue --version
 ```
+
+If `cue --help` lists `update`, interactive commands check for a newer stable release once a day and ask before updating the global npm installation. Press Enter to skip. Use `cue update` to check now. `cue update --json` reads the daily check without installing. Regular JSON commands never prompt for updates.
 
 ## Sign in
 
@@ -23,13 +25,39 @@ New local uploads with an API Key require a compatible Omni Reader Bridge. Updat
 
 Running `cue reader ~/Downloads/report.pdf` authorizes Cue to upload just that file for parsing. The workspace limits where an agent can search on its own. You can specify a file outside it, including with `--json`. System and host permissions still apply.
 
-Public HTTPS URLs return text. Local files default to Markdown. Request `--detail grounded` for source positions or `--detail layout` for supported PDFs on the first submission. Keep local parsing in the foreground. If interrupted after receiving a task ID, resume with `cue reader --task <ID>`. To save the body separately from credit details, use `result.text` from the `--json` output when available.
+Public HTTPS URLs default to text. Check `cue reader --help` for URL detail support. With `grounded` or `layout`, a URL result may contain an `omni.result_bundle.v1` JSON string in `result.text`. Decode it to read `content.text` and `grounding.value`. Local files default to Markdown. Request `--detail grounded` for source positions or `--detail layout` for supported PDFs on the first submission. Keep local parsing in the foreground. If interrupted after receiving a task ID, resume with `cue reader --task <ID>`. For plain text and local file results, save `result.text` separately from credits.
 
 ## Common use cases
 
-- **Search** · `cue search "Which A-share companies released earnings forecasts in the past week?"` finds relevant data and returns a quick answer.
-- **Research** · `cue research "Compare public reports on China's energy storage industry from the past two years"` shows a research plan, then generates a report with sources after confirmation. Paid research requires confirmation.
-- **Parse content** · `cue reader https://cuecue.cn` parses a web page, and `cue reader ./notes.pdf` parses a local file. Installing Cue CLI also installs Omni Reader Bridge for local file parsing.
+### Ask a question
+
+If `cue --help` lists the plain question form and the service has enabled routing, you can omit the command name.
+
+```sh
+cue "What was the latest quarterly revenue for CATL?" --json
+```
+
+Check `resolved_kind` for `search` or `research`. Research starts immediately by default and can spend credits. Agents should check spending authorization before submitting a question. If the service returns `auto_route_disabled`, choose an explicit command below. The CLI will not resubmit in another mode.
+
+### Choose a task
+
+- **Data lookup** · `cue search "Which A-share companies released earnings forecasts in the past week?"` finds relevant data and returns a quick answer.
+- **Deep research** · `cue research "Compare public reports on China's energy storage industry from the past two years"` generates a report with sources. Check `cue research --help` for optional flags. Use `--buddy "Exact name"` to select a specific buddy or `--clarify` to refine the scope first. These options are mutually exclusive and require explicit research.
+- **Content parsing** · `cue reader https://cuecue.cn` parses a web page, and `cue reader ./notes.pdf` parses a local file. Installing Cue CLI also installs Omni Reader Bridge for local file parsing.
+
+Each research request runs once. Manage recurring reports on the Cue website or in your external agent. Use the original scheduler to pause or resume an existing plan. Each agent trigger can run one ordinary research task.
+
+## Resume a task
+
+If a status check fails after Cue accepted a task, keep its ID. With `--json`, the error can include `id`, `kind` and, for automatically routed questions, `resolved_kind`. Restore access to the same account and run the matching command. Submitting the question again can start another paid task.
+
+```sh
+cue search --task "$ID" --json
+cue research --task "$ID" --json
+cue reader --task "$ID" --json
+```
+
+Use `cue credit usage --task "$ID" --json` to check the original charge. An unavailable charge is still unknown.
 
 ## Command help
 

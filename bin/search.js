@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 
-import { apiBase, failure, isTaskId, taskProgressReporter } from './api.js';
+import { apiBase, acceptedTaskError, failure, isTaskId, pollTaskSnapshot, taskProgressReporter } from './api.js';
 import { taskCredential } from './credentials.js';
-import { addTaskCredits, withValidatedBilling } from './credit.js';
+import { addTaskCredits, appendCredits, withValidatedBilling } from './credit.js';
 
 const usage = `Usage:
   cue search <question> [--no-wait] [--json]
@@ -19,7 +19,8 @@ Repeat the same command to recover a submission whose response was lost.`;
 
 const activeStatuses = ['preparing', 'running'];
 
-function isSnapshot(snapshot, expectedId) {
+export function isSnapshot(snapshot, expectedId) {
+  if (snapshot && Object.hasOwn(snapshot, 'resolved_kind') && snapshot.resolved_kind !== 'search') return false;
   if (snapshot?.kind !== 'search' || !isTaskId(snapshot.id) || (expectedId && snapshot.id !== expectedId)) {
     return false;
   }
@@ -80,6 +81,7 @@ async function requestTask(request, apiKey, { task, query, idempotencyKey, timeo
         code: 'unavailable',
         message: 'Cue Search is unavailable.',
         retryable: response.status === 429 || uncertain,
+        retryAfter: response.headers?.get('retry-after'),
         retrySubmission: !task && uncertain && !response.headers.has('retry-after'),
       };
     }
@@ -107,10 +109,7 @@ function showSnapshot(snapshot, json) {
   const lines = [answer];
   if (sources.length) lines.push('', 'Sources', ...sources.map(source => `- ${source.title}${source.url ? ` (${source.url})` : ''}`));
   if (missing?.length) lines.push('', 'Missing information', ...missing.map(item => `- ${item}`));
-  if (snapshot.billing?.status === 'settled') lines.push('', `Credits charged: ${snapshot.billing.credits_charged}`);
-  else if (snapshot.billing) lines.push('', `Credits: ${snapshot.billing.status}`);
-  if (snapshot.balance?.status === 'available') lines.push(`Available credits: ${snapshot.balance.balance}`);
-  else if (snapshot.balance) lines.push('Credit balance is unavailable.');
+  appendCredits(lines, snapshot);
   return { exitCode, stdout: lines.join('\n') };
 }
 
@@ -162,27 +161,32 @@ export async function runSearch(args, {
     submitted = await requestTask(request, key, submission);
   }
   if (!submitted.snapshot) return failure(json, submitted.exitCode, submitted.code, submitted.message, submitted.retryable);
-  let { snapshot } = submitted;
+  return deliverSearch(submitted.snapshot, { request, key, json, noWait, reservation, onProgress, waitMs, pollIntervalMs });
+}
+
+export async function deliverSearch(snapshot, {
+  request, key, json, noWait, reservation, onProgress, waitMs = 60000, pollIntervalMs = 1000,
+}) {
   const delivered = () => ({
     ...showSnapshot(snapshot, json), confirmDelivery: reservation?.confirmDelivery,
   });
   if (noWait) return delivered();
 
-  const reportProgress = taskProgressReporter(json ? undefined : onProgress);
-  reportProgress?.(snapshot);
-  const deadline = performance.now() + waitMs;
-  while (activeStatuses.includes(snapshot.status) && deadline - performance.now() > pollIntervalMs) {
-    await delay(pollIntervalMs);
-    const timeoutMs = Math.min(15000, Math.floor(deadline - performance.now()));
-    if (timeoutMs <= 0) break;
-    const current = await requestTask(request, key, { task: snapshot.id, timeoutMs });
-    if (current.snapshot) {
-      snapshot = current.snapshot;
-      reportProgress?.(snapshot);
-    } else if (!current.retryable) {
-      return failure(json, current.exitCode, current.code, current.message);
+  const routed = snapshot.resolved_kind === 'search';
+  const current = await pollTaskSnapshot(async options => {
+    const reply = await requestTask(request, key, options);
+    if (routed && reply.snapshot && reply.snapshot.resolved_kind !== 'search') {
+      return { exitCode: 1, code: 'invalid_response', message: 'Missing route for task ' + snapshot.id };
     }
+    return reply;
+  }, snapshot, {
+    waitMs, pollIntervalMs, reportProgress: taskProgressReporter(json ? undefined : onProgress),
+  });
+  if (!current.snapshot) {
+    const error = failure(json, current.exitCode, current.code, current.message);
+    return { ...acceptedTaskError(error, snapshot), confirmDelivery: reservation?.confirmDelivery };
   }
+  snapshot = current.snapshot;
 
   if (snapshot.status === 'completed') snapshot = await addTaskCredits(snapshot, request, key);
   return delivered();

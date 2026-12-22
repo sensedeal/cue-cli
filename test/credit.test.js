@@ -128,3 +128,12 @@ test('Research usage omits amounts while unresolved and rejects even a zero char
     }
   }
 });
+
+test('usage rejects invalid task references before reading credentials', async () => {
+  for (const id of ['.', '..', 'task/a', 'task example', 'task_1\n']) {
+    const result = await runCredit(['usage', '--task', id, '--json'], {
+      loadCredential: () => assert.fail('no credentials needed for invalid input'),
+    });
+    assert.equal(result.exitCode, 2);
+  }
+});

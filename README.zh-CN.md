@@ -2,34 +2,62 @@
 
 **[English](README.md) · [中文](README.zh-CN.md)**
 
-在终端使用 [Cue](https://cuecue.cn) 搜索数据、生成研究报告，以及解析网页和本地文件。
+在终端使用 [Cue](https://cuecue.cn) 进行数据快查、深度调研和内容解析。
 
 ## 安装与升级
 
-需要 Node.js 20.12 或更高版本。2.0.0 在 npm 可用后，用同一条命令全局安装或覆盖升级 1.1.0：
+需要 Node.js 20.12 或更高版本。用同一条命令全局安装或覆盖升级 1.1.0：
 
 ```sh
 npm install --global @cueai/cue-cli@2.0.0
 cue --version
 ```
 
+如果 `cue --help` 列出了 `update`，交互式命令每天检查一次稳定版。发现新版时，会在返回结果后询问是否更新全局 npm 安装，直接回车即可跳过。用 `cue update` 立即检查，`cue update --json` 只查询每日检查结果，不安装。普通 JSON 命令不会弹出更新提示。
+
 ## 登录
 
-运行 `cue login`，按终端提示扫描二维码或打开链接，完成设备授权。发起新的搜索、研究或内容解析任务时，如果需要设备授权，CLI 也会自动发起登录。
+运行 `cue login`，按终端提示扫描二维码或打开链接，完成设备授权。发起新的数据快查、深度调研或内容解析任务时，如果需要设备授权，CLI 也会自动发起登录。
 
-脚本可以通过环境变量 `CUE_API_KEY` 为搜索、研究、Reader、任务续查和余额查询提供已有的 Cue API Key。该变量优先于本机登录。请勿把密钥写入脚本或提交到仓库。
+脚本可以通过环境变量 `CUE_API_KEY` 为数据快查、深度调研、内容解析、任务续查和余额查询提供已有的 Cue API Key。该变量优先于本机登录。请勿把密钥写入脚本或提交到仓库。
 
 使用 API Key 新上传本地文件需要兼容的 Omni Reader Bridge。如果当前 Bridge 不支持，请升级 Cue CLI。查询 Key 列表需要设备授权。请在未设置 `CUE_API_KEY` 的终端中运行 `cue login`，用原账号授权。如果登录时沿用了旧版配置中的普通 Key，运行 `cue login keys` 即可发起设备授权并查看 Key 列表。
 
 运行 `cue reader ~/Downloads/年报.pdf` 会直接上传这份文件并解析，脚本加上 `--json` 即可。工作区只约束 Agent 自主查找文件的范围。你可以指定工作区外的文件，系统和宿主的访问权限仍然生效。
 
-公开 HTTPS 链接返回正文。本地文件默认返回 Markdown。需要定位原文时，首次提交就指定 `--detail grounded`，支持版面解析的 PDF 可选 `--detail layout`。本地解析请保持命令运行。中断后如已取得任务编号，用 `cue reader --task <ID>` 续查。保存正文时从 `--json` 输出中取 `result.text`，积分信息单独保留。
+公开 HTTPS 链接默认返回正文。用 `cue reader --help` 核对网址是否支持 `--detail`。网址的 `grounded` 和 `layout` 结果包以 JSON 字符串保存在 `result.text`，解码后读取 `content.text` 和 `grounding.value`。本地文件默认返回 Markdown。需要定位原文时，首次提交就指定 `--detail grounded`，支持版面解析的 PDF 可选 `--detail layout`。本地解析请保持命令运行。中断后如已取得任务编号，用 `cue reader --task <ID>` 续查。普通正文与本地文件从 `--json` 输出中取 `result.text`，积分信息单独保留。
 
 ## 常用场景
 
-- **搜索** · `cue search "最近一周有哪些 A 股公司发布了业绩预告？"`，快速查找数据并获取答案。
-- **研究** · `cue research "比较近两年中国储能行业的公开报告"`，先查看研究计划，确认后生成带来源的报告。付费研究需要确认。
+### 直接提问
+
+先运行 `cue --help`。如果帮助中列出了直接提问用法，且服务已开放自动路由，可以只给问题。
+
+```sh
+cue "宁德时代最近一期营收和同比增速是多少？" --json
+```
+
+查看 `resolved_kind`。数据快查返回 `search`。深度调研返回 `research`。默认直接执行，可能消耗积分。Agent 应在提交问题前确认有权使用积分。遇到 `auto_route_disabled` 时，请自行选择下面的显式命令。客户端不会替你换模式重新提交。
+
+### 指定任务
+
+- **数据快查** · `cue search "最近一周有哪些 A 股公司发布了业绩预告？"`，直接查询数据和来源，不启动深度调研。
+- **深度调研** · `cue research "比较近两年中国储能行业的公开报告"`，直接生成带来源的报告。用 `cue research --help` 查看当前版本支持的选项。指定搭子时加 `--buddy "投顾早报"`，名称须完整准确。希望先澄清范围时加 `--clarify`。两项不能同时使用，仅适用于显式深度调研。
 - **内容解析** · `cue reader https://cuecue.cn` 解析网页，`cue reader ./notes.pdf` 解析本地文件。CLI 安装时会一并安装 Omni Reader Bridge，供本地文件解析使用。
+
+每次调研只执行一次。定时早报可在 Cue 站内或外部 Agent 中设置。已有计划请回到创建它的地方暂停、恢复或查看历史。外部 Agent 每次触发时调用一次普通调研即可。
+
+## 续查任务
+
+任务已受理后，如果查询进度失败，请保留任务编号。使用 `--json` 时，错误响应可能带有 `id` 和 `kind`，自动分流的问题还会带上已确认的 `resolved_kind`。恢复原账号的访问后，按任务类型选一条命令续查。重复提交原问题可能产生新的付费任务。
+
+```sh
+cue search --task "$ID" --json
+cue research --task "$ID" --json
+cue reader --task "$ID" --json
+```
+
+用 `cue credit usage --task "$ID" --json` 核对原任务扣费。暂时查不到金额时，不能认定为零扣费。
 
 ## 命令帮助
 

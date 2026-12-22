@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { parseArgs, stripVTControlCharacters } from 'node:util';
 
-import { failure, isTaskId, pollTaskSnapshot, requestTaskSnapshot, taskProgressReporter } from './api.js';
+import { acceptedTaskError, failure, isTaskId, pollTaskSnapshot, requestTaskSnapshot, taskProgressReporter } from './api.js';
 import { taskCredential } from './credentials.js';
-import { addTaskCredits, isCreditAmount, withValidatedBilling } from './credit.js';
+import { addTaskCredits, appendCredits, isCreditAmount, withValidatedBilling } from './credit.js';
 import { checkLocalSource, requestUploadReference, sameLocalSource } from './reader-local.js';
 import { findReaderOperation, rememberReaderOperation } from './reader-recovery.js';
 
 const usage = `Usage:
-  cue reader <URL> [--detail text] [--no-wait] [--json]
+  cue reader <URL> [--detail <level>] [--no-wait] [--json]
   cue reader <PATH> [--detail <level>] [--json]
   cue reader --task <ID> [--no-wait] [--json]
 
@@ -17,7 +17,7 @@ Specify one local file to upload it to Cue. No directory access is granted.
 
 Options:
   -h, --help        Show this help.
-  --detail <level>  URLs return text. For local files, request text (default),
+  --detail <level>  For URLs and local files, request text (default),
                     grounded for source positions, or layout for supported PDFs.
   --no-wait         Return a URL submission or task query snapshot immediately.
   --json            Write one JSON object to stdout.`;
@@ -36,12 +36,28 @@ function validUrl(input) {
   }
 }
 
-function validSnapshot(snapshot, task) {
+const bundleType = 'application/vnd.cue.omni-result-bundle+json; version=1';
+
+function bundleBody({ text, detail }) {
+  try {
+    const data = JSON.parse(text);
+    if (data?.protocol_version !== 'omni.result_bundle.v1' || data.detail !== detail) return;
+    if (data.grounding?.value?.detail != null && data.grounding.value.detail !== detail) return;
+    const body = data.content?.text ?? data.markdown;
+    if (typeof body === 'string') return body;
+  } catch { /* Reject malformed bundles without resubmitting. */ }
+}
+
+function validSnapshot(snapshot, task, expectedDetail) {
   if (snapshot?.kind !== 'reader' || !isTaskId(snapshot.id) || (task && snapshot.id !== task)) return false;
   if (snapshot.status === 'completed') {
     const { detail, media_type: mediaType, text, artifact, grounding, availability } = snapshot.result ?? {};
     if (availability === 'expired') return true;
+    if (expectedDetail && detail !== expectedDetail) return false;
     const hasText = typeof text === 'string';
+    if (mediaType === bundleType) {
+      return ['grounded', 'layout'].includes(detail) && hasText && !artifact && bundleBody(snapshot.result) !== undefined;
+    }
     const hasArtifact = artifact?.media_type === mediaType && validUrl(artifact?.url);
     return levels.includes(detail) && typeof mediaType === 'string' && hasText !== Boolean(hasArtifact)
       && (detail === 'text' || (grounding !== null && typeof grounding === 'object'));
@@ -61,6 +77,9 @@ function requestFailure(json, response, task, local) {
   if (response.status === 404 && task) return failure(json, 1, 'task_not_found', 'Cue task not found.');
   if (response.status === 409) return failure(json, 1, 'idempotency_conflict', 'Cue already received a different request under this submission key.');
   if (response.status === 410 && local) return failure(json, 1, 'reader_upload_expired', 'The local upload reference expired. Cue kept the original submission recovery state.');
+  if (response.status === 422 && response.code === 'unsupported_reader_detail') {
+    return failure(json, 2, response.code, 'The requested Reader detail is unavailable. No alternative was submitted.');
+  }
   if (response.status === 422) return failure(json, 2, 'invalid_input', 'Cue could not accept this ' + (local ? 'file reference' : 'URL') + ' and detail level.');
   const retryable = [408, 429].includes(response.status) || response.status >= 500;
   const resume = task ? ' Check the original task with cue reader --task ' + task + '.' : ' Repeat the same command to check your submission.';
@@ -69,13 +88,6 @@ function requestFailure(json, response, task, local) {
 
 function terminalText(value) {
   return stripVTControlCharacters(value).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '');
-}
-
-function appendCredits(lines, { billing, balance }) {
-  if (billing?.status === 'settled') lines.push('', 'Credits charged: ' + billing.credits_charged);
-  else if (billing) lines.push('', 'Credits: ' + billing.status);
-  if (balance?.status === 'available') lines.push('Available credits: ' + balance.balance);
-  else if (balance) lines.push('Credit balance is unavailable.');
 }
 
 function render(snapshot, json) {
@@ -92,7 +104,8 @@ function render(snapshot, json) {
       + '. Resume with cue reader --task ' + snapshot.id };
   }
   const { text, artifact, availability } = snapshot.result;
-  const lines = [availability === 'expired' ? 'The parsed result delivery window has expired.' : text ?? 'Parsed result: ' + artifact.url];
+  const body = snapshot.result.media_type === bundleType ? bundleBody(snapshot.result) : text;
+  const lines = [availability === 'expired' ? 'The parsed result delivery window has expired.' : body ?? 'Parsed result: ' + artifact.url];
   appendCredits(lines, snapshot);
   return { exitCode, stdout: terminalText(lines.join('\n')) };
 }
@@ -170,9 +183,6 @@ export async function runReader(args, {
   if (!task && !isLocal && (!validUrl(source) || !/^https:/i.test(source))) {
     return failure(json, 2, 'invalid_url', 'Enter a public HTTPS URL without embedded credentials.');
   }
-  if (!task && !isLocal && detail && detail !== 'text') {
-    return failure(json, 2, 'unsupported_reader_detail', 'URL parsing supports text only. No task was submitted.');
-  }
   if (isLocal && noWait) return failure(json, 2, 'local_handoff_unavailable', 'Local files require a foreground Reader session. Run without --no-wait.');
   let parse = parseLocalFile;
   let bridge;
@@ -198,9 +208,10 @@ export async function runReader(args, {
     return failure(json, 1, 'local_bridge_file_unsupported',
       'Update Cue CLI to a build with single-file support before uploading a local file.');
   }
-  const send = options => requestTaskSnapshot(request, key, validSnapshot, options);
+  const validate = (snapshot, id) => validSnapshot(snapshot, id, task || isLocal ? undefined : detail ?? 'text');
+  const send = options => requestTaskSnapshot(request, key, validate, options);
   const localDetail = detail ?? 'text';
-  let input = task || isLocal ? undefined : { source: { url: source } };
+  let input = task || isLocal ? undefined : { source: { url: source }, ...(detail && detail !== 'text' && { detail }) };
   let reservation;
   if (!task && reserveSubmission) {
     try {
@@ -285,7 +296,7 @@ export async function runReader(args, {
   const current = await pollTaskSnapshot(send, accepted.snapshot, {
     waitMs, pollIntervalMs, reportProgress: taskProgressReporter(json ? undefined : onProgress),
   });
-  if (!current.snapshot) return delivered(requestFailure(json, current, accepted.snapshot.id));
+  if (!current.snapshot) return delivered(acceptedTaskError(requestFailure(json, current, accepted.snapshot.id), accepted.snapshot));
   let { snapshot } = current;
   if (snapshot.status === 'completed') snapshot = await addTaskCredits(snapshot, request, key);
   return delivered(render(snapshot, json));
