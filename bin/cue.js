@@ -18,7 +18,19 @@ import { reserveSubmission } from './task-submission.js';
 const commands = { credit: runCredit, login: runLogin, reader: runReader, research: runResearch, search: runSearch };
 const runningMessages = { search: 'Searching Cue…', research: 'Research is running…', reader: 'Reading your source…' };
 
-const usage = `Usage: cue <command> [options]
+const locale = process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || '';
+const usage = /^zh(?:$|[_.-])/i.test(locale) ? `用法: cue <命令> [选项]
+
+命令:
+  search    数据快查，查询数据和来源。
+  research  深度调研，确认方案后生成报告。
+  reader    内容解析，处理网页或本地文件。
+  login     登录和管理 API Key。
+  credit    查询积分和任务用量。
+
+选项:
+  -h, --help     显示帮助。
+  -V, --version  显示当前版本。` : `Usage: cue <command> [options]
 
 Commands:
   research  Research a question and get a cited report.

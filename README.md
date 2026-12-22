@@ -6,7 +6,7 @@ Use [Cue](https://cuecue.cn) in your terminal to search for data, generate resea
 
 ## Install or upgrade
 
-Requires Node.js 20.12 or later. Once version 2.0.0 is available on npm, use the same command for a first-time global install or an upgrade from 1.1.0:
+Requires Node.js 20.12 or later. Use the same command for a first-time global install or an upgrade from 1.1.0:
 
 ```sh
 npm install --global @cueai/cue-cli@2.0.0
@@ -27,9 +27,9 @@ Public HTTPS URLs return text. Local files default to Markdown. Request `--detai
 
 ## Common use cases
 
-- **Search** · `cue search "Which A-share companies released earnings forecasts in the past week?"` finds relevant data and returns a quick answer.
-- **Research** · `cue research "Compare public reports on China's energy storage industry from the past two years"` shows a research plan, then generates a report with sources after confirmation. Paid research requires confirmation.
-- **Parse content** · `cue reader https://cuecue.cn` parses a web page, and `cue reader ./notes.pdf` parses a local file. Installing Cue CLI also installs Omni Reader Bridge for local file parsing.
+- **Data lookup** · `cue search "Which A-share companies released earnings forecasts in the past week?"` finds relevant data and returns a quick answer.
+- **Deep research** · `cue research "Compare public reports on China's energy storage industry from the past two years"` shows a research plan, then generates a report with sources after confirmation. Paid research requires confirmation.
+- **Content parsing** · `cue reader https://cuecue.cn` parses a web page, and `cue reader ./notes.pdf` parses a local file. Installing Cue CLI also installs Omni Reader Bridge for local file parsing.
 
 ## Command help
 
