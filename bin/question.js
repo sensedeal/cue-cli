@@ -1,0 +1,58 @@
+import { randomUUID } from 'node:crypto';
+import { parseArgs } from 'node:util';
+import { failure, isTaskId, requestCueJson } from './api.js';
+import { taskCredential } from './credentials.js';
+import { deliverResearch, validSnapshot as validResearch } from './research.js';
+import { deliverSearch, isSnapshot as validSearch } from './search.js';
+
+// Keep unknown switches and bare command typos out of the paid submission path.
+export function isQuestion(value) {
+  return typeof value === 'string' && !/^[-/]|^\.{1,2}\/|^https?:\/\//i.test(value.trim())
+    && /[\p{Script=Han}\s?？]/u.test(value.trim());
+}
+
+export async function runQuestion(args, options = {}) {
+  let parsed;
+  try {
+    parsed = parseArgs({ args, allowPositionals: true,
+      options: { json: { type: 'boolean' }, 'no-wait': { type: 'boolean' } } });
+  } catch {
+    return failure(args.includes('--json'), 2, 'invalid_arguments', 'Check the question and options with cue --help.');
+  }
+  const { json, 'no-wait': noWait } = parsed.values;
+  const [query] = parsed.positionals;
+  if (parsed.positionals.length !== 1 || !isQuestion(query) || Buffer.byteLength(query) > 262144) {
+    return failure(json, 2, 'invalid_arguments', 'Pass one quoted question.');
+  }
+  const credential = await taskCredential({ ...options, json, noWait });
+  if (credential.result) return credential.result;
+  if (credential.error) return failure(json, 3, credential.error.code, credential.error.message);
+  const key = credential.apiKey;
+  const request = options.fetch ?? globalThis.fetch;
+  let reservation;
+  try {
+    reservation = await options.reserveSubmission?.({ apiKey: key, kind: 'auto', query });
+  } catch {
+    return failure(json, 1, 'submission_state_unavailable', 'Could not save recovery state.', true);
+  }
+  const reply = await requestCueJson(request, key, 'tasks', {
+    body: { input: { query } }, idempotencyKey: reservation?.idempotencyKey ?? randomUUID(),
+  });
+  if (reply.status) {
+    if (reply.status === 404 && reply.code === 'auto_route_disabled') {
+      return failure(json, 1, reply.code, 'Automatic routing is unavailable. Choose cue search or cue research.');
+    }
+    if ([401, 403].includes(reply.status)) return failure(json, 3, 'invalid_credentials', 'Check your Cue credentials.');
+    if (reply.status === 402) return failure(json, 1, 'insufficient_credits', 'Insufficient Cue credits.');
+    if (reply.status === 409) return failure(json, 1, 'idempotency_conflict', 'Check the original request.');
+    if (reply.status === 422) return failure(json, 2, 'invalid_input', 'Please clarify the question.');
+    return failure(json, 1, 'unavailable', 'Retry the same question to recover the request.',
+      [408, 429].includes(reply.status) || reply.status >= 500);
+  }
+  const snapshot = reply.data;
+  const context = { ...options, request, key, json, noWait, reservation };
+  if (snapshot?.resolved_kind === 'search' && validSearch(snapshot)) return deliverSearch(snapshot, context);
+  if (snapshot?.resolved_kind === 'research' && validResearch(snapshot)) return deliverResearch(snapshot, context);
+  const ref = isTaskId(snapshot?.id) ? ' Task: ' + snapshot.id : '';
+  return failure(json, 1, 'invalid_response', 'Could not verify the selected task type.' + ref);
+}

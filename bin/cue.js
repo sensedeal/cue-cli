@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { loadRuntimeCueCredential } from './credential-vault.js';
+import { isQuestion, runQuestion } from './question.js';
 import { runCredit } from './credit.js';
 import { renderDeviceQr } from './device-qr.js';
 import { authorizeTask, runLogin } from './login.js';
@@ -20,6 +21,9 @@ const runningMessages = { search: 'Searching Cue…', research: 'Research is run
 
 const locale = process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || '';
 const usage = /^zh(?:$|[_.-])/i.test(locale) ? `用法: cue <命令> [选项]
+      cue "<问题>" [--json] [--no-wait]
+
+直接提问时由 Cue 选择数据快查或深度调研。深度调研需先确认方案。
 
 命令:
   search    数据快查，查询数据和来源。
@@ -31,6 +35,9 @@ const usage = /^zh(?:$|[_.-])/i.test(locale) ? `用法: cue <命令> [选项]
 选项:
   -h, --help     显示帮助。
   -V, --version  显示当前版本。` : `Usage: cue <command> [options]
+       cue "<question>" [--json] [--no-wait]
+
+Cue selects data lookup or deep research. Review the plan before paid research starts.
 
 Commands:
   research  Research a question and get a cited report.
@@ -92,7 +99,7 @@ if (args.length === 0 || (args.length === 1 && ['-h', '--help'].includes(args[0]
   const packageFile = new URL('../package.json', import.meta.url);
   const { version } = JSON.parse(readFileSync(packageFile, 'utf8'));
   console.log(version);
-} else if (Object.hasOwn(commands, args[0])) {
+} else if (Object.hasOwn(commands, args[0]) || isQuestion(args[0])) {
   const onPending = process.stdout.isTTY ? pending => {
     console.error(`Open ${pending.verification_url} to approve this device.\nUser code: ${pending.user_code}`);
     const term = process.env.TERM;
@@ -103,8 +110,8 @@ if (args.length === 0 || (args.length === 1 && ['-h', '--help'].includes(args[0]
     }
   } : undefined;
   const keysRequested = args[0] === 'login' && args[1] === 'keys';
-  const command = keysRequested ? runLoginKeys : commands[args[0]];
-  const result = await command(args.slice(keysRequested ? 2 : 1), {
+  const command = keysRequested ? runLoginKeys : Object.hasOwn(commands, args[0]) ? commands[args[0]] : runQuestion;
+  const result = await command(command === runQuestion ? args : args.slice(keysRequested ? 2 : 1), {
     loadCredential: () => loadRuntimeCueCredential(process.env),
     authorize: options => authorizeTask({ ...options, onPending }),
     reserveSubmission,

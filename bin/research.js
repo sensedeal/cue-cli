@@ -60,7 +60,8 @@ function isReport(result) {
       isTaskId(source?.id) && typeof source.title === 'string' && typeof source.type === 'string');
 }
 
-function validSnapshot(snapshot, task) {
+export function validSnapshot(snapshot, task) {
+  if (snapshot && Object.hasOwn(snapshot, 'resolved_kind') && snapshot.resolved_kind !== 'research') return false;
   if (snapshot?.kind !== 'research' || !isTaskId(snapshot.id) || (task && snapshot.id !== task)) return false;
   switch (snapshot.status) {
     case 'needs_confirmation': return isConfirmation(snapshot.confirmation);
@@ -230,7 +231,17 @@ export async function runResearch(args, {
   });
   if (!initial.snapshot) return requestFailure(json, initial, response?.task ?? task, Boolean(response));
 
-  let { snapshot } = initial;
+  return deliverResearch(initial.snapshot, {
+    request, key, task, json, noWait, choose, reservation, terminalResult, onProgress, waitMs, pollIntervalMs,
+  });
+}
+
+export async function deliverResearch(snapshot, {
+  request, key, task, json, noWait, choose, reservation, terminalResult, onProgress, waitMs = 60000, pollIntervalMs = 1000,
+}) {
+  const routed = snapshot.resolved_kind === 'research';
+  const validate = (data, id) => validSnapshot(data, id) && (!routed || data.resolved_kind === 'research');
+  const send = options => requestTaskSnapshot(request, key, validate, options);
   const delivered = result => ({ ...result, confirmDelivery: reservation?.confirmDelivery });
   const interactionKey = task ? undefined : key;
   const deliverSnapshot = () => {

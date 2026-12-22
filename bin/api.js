@@ -26,6 +26,10 @@ export async function requestCueJson(request, apiKey, path, { body, idempotencyK
       method, headers, body: JSON.stringify(body),
       redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
     });
+    if (response.status === 404 && path === 'tasks' && body && !body.kind) {
+      const data = await response.json().catch(() => undefined);
+      return { status: 404, code: data?.error?.code };
+    }
     if (!response.ok) return { status: response.status, retryAfter: response.headers?.get('retry-after') };
     return { data: await response.json().catch(() => undefined) };
   } catch {

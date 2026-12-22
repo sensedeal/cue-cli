@@ -19,7 +19,8 @@ Repeat the same command to recover a submission whose response was lost.`;
 
 const activeStatuses = ['preparing', 'running'];
 
-function isSnapshot(snapshot, expectedId) {
+export function isSnapshot(snapshot, expectedId) {
+  if (snapshot && Object.hasOwn(snapshot, 'resolved_kind') && snapshot.resolved_kind !== 'search') return false;
   if (snapshot?.kind !== 'search' || !isTaskId(snapshot.id) || (expectedId && snapshot.id !== expectedId)) {
     return false;
   }
@@ -163,13 +164,25 @@ export async function runSearch(args, {
     submitted = await requestTask(request, key, submission);
   }
   if (!submitted.snapshot) return failure(json, submitted.exitCode, submitted.code, submitted.message, submitted.retryable);
-  let { snapshot } = submitted;
+  return deliverSearch(submitted.snapshot, { request, key, json, noWait, reservation, onProgress, waitMs, pollIntervalMs });
+}
+
+export async function deliverSearch(snapshot, {
+  request, key, json, noWait, reservation, onProgress, waitMs = 60000, pollIntervalMs = 1000,
+}) {
   const delivered = () => ({
     ...showSnapshot(snapshot, json), confirmDelivery: reservation?.confirmDelivery,
   });
   if (noWait) return delivered();
 
-  const current = await pollTaskSnapshot(options => requestTask(request, key, options), snapshot, {
+  const routed = snapshot.resolved_kind === 'search';
+  const current = await pollTaskSnapshot(async options => {
+    const reply = await requestTask(request, key, options);
+    if (routed && reply.snapshot && reply.snapshot.resolved_kind !== 'search') {
+      return { exitCode: 1, code: 'invalid_response', message: 'Missing route for task ' + snapshot.id };
+    }
+    return reply;
+  }, snapshot, {
     waitMs, pollIntervalMs, reportProgress: taskProgressReporter(json ? undefined : onProgress),
   });
   if (!current.snapshot) return failure(json, current.exitCode, current.code, current.message);
