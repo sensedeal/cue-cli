@@ -3,7 +3,7 @@ import { parseArgs, stripVTControlCharacters } from 'node:util';
 
 import { acceptedTaskError, failure, isTaskId, pollTaskSnapshot, requestTaskSnapshot, taskProgressReporter } from './api.js';
 import { taskCredential } from './credentials.js';
-import { addTaskCredits, withValidatedBilling } from './credit.js';
+import { addTaskCredits, appendCredits, withValidatedBilling } from './credit.js';
 import { researchInteraction, researchResponse } from './research-interaction.js';
 import { researchReportBody } from './research-report.js';
 import { isPlanRequest, planUnavailable } from './one-time.js';
@@ -143,10 +143,7 @@ function render(snapshot, json, interactionKey) {
   if (body && report.sources?.length) {
     lines.push('', 'Sources', ...report.sources.map(source => '- ' + source.title + (source.url ? ' (' + source.url + ')' : '')));
   }
-  if (snapshot.billing?.status === 'settled') lines.push('', 'Credits charged: ' + snapshot.billing.credits_charged);
-  else if (snapshot.billing) lines.push('', 'Credits: ' + snapshot.billing.status);
-  if (snapshot.balance?.status === 'available') lines.push('Available credits: ' + snapshot.balance.balance);
-  else if (snapshot.balance) lines.push('Credit balance is unavailable.');
+  appendCredits(lines, snapshot);
   return { exitCode, stdout: terminalText(lines.join('\n')) };
 }
 

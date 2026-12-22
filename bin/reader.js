@@ -3,7 +3,7 @@ import { parseArgs, stripVTControlCharacters } from 'node:util';
 
 import { acceptedTaskError, failure, isTaskId, pollTaskSnapshot, requestTaskSnapshot, taskProgressReporter } from './api.js';
 import { taskCredential } from './credentials.js';
-import { addTaskCredits, isCreditAmount, withValidatedBilling } from './credit.js';
+import { addTaskCredits, appendCredits, isCreditAmount, withValidatedBilling } from './credit.js';
 import { checkLocalSource, requestUploadReference, sameLocalSource } from './reader-local.js';
 import { findReaderOperation, rememberReaderOperation } from './reader-recovery.js';
 
@@ -88,13 +88,6 @@ function requestFailure(json, response, task, local) {
 
 function terminalText(value) {
   return stripVTControlCharacters(value).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '');
-}
-
-function appendCredits(lines, { billing, balance }) {
-  if (billing?.status === 'settled') lines.push('', 'Credits charged: ' + billing.credits_charged);
-  else if (billing) lines.push('', 'Credits: ' + billing.status);
-  if (balance?.status === 'available') lines.push('Available credits: ' + balance.balance);
-  else if (balance) lines.push('Credit balance is unavailable.');
 }
 
 function render(snapshot, json) {

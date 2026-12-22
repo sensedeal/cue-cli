@@ -118,7 +118,7 @@ test('delivers completed reports with a single read and no supplemental lookup',
   for (const [task, , output] of [
     [researchTask, '# Fixture content', 'Fixture report\n\n# Fixture content\n'],
     [artifactTask, 'Report: ' + artifactUrl, 'Fixture report\n\nReport: ' + artifactUrl + '\n'],
-    [dgtsTask, 'Synthetic report body', 'Synthetic report\n\n# Synthetic report\n\nSynthetic report body\n\nCredits: pending\n'],
+    [dgtsTask, 'Synthetic report body', 'Synthetic report\n\n# Synthetic report\n\nSynthetic report body\n\nCredits: pending\nCheck charge: cue credit usage --task ' + dgtsTask.id + '\n'],
   ]) {
     const result = await cli(task);
     assert.equal(result.code, 0, result.stderr);
@@ -220,4 +220,19 @@ test('leaves a previously displayable report alone when its alternate representa
   assert.equal(result.stdout, 'Fixture report\n\n \n');
   assert.equal(result.stderr, '');
   assert.deepEqual(result.calls, [['GET', resume(task)]]);
+});
+
+test('unsettled tasks show a read-only billing command without starting another request', async () => {
+  const reader = { id: 'task_reader', kind: 'reader', status: 'completed',
+    result: { detail: 'text', media_type: 'text/markdown', text: '# Parsed text' } };
+  for (const original of [searchTask, researchTask, reader]) {
+    for (const status of ['pending', 'unavailable']) {
+      const task = { ...original, billing: { status } };
+      const result = await cli(task);
+      assert.equal(result.code, 0, result.stderr);
+      assert.ok(result.stdout.includes('cue credit usage --task ' + task.id));
+      assert.doesNotMatch(result.stdout, /Credits charged:/);
+      assert.deepEqual(result.calls, [['GET', resume(task)]]);
+    }
+  }
 });

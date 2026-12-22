@@ -4,7 +4,7 @@ import { parseArgs } from 'node:util';
 
 import { apiBase, acceptedTaskError, failure, isTaskId, pollTaskSnapshot, taskProgressReporter } from './api.js';
 import { taskCredential } from './credentials.js';
-import { addTaskCredits, withValidatedBilling } from './credit.js';
+import { addTaskCredits, appendCredits, withValidatedBilling } from './credit.js';
 
 const usage = `Usage:
   cue search <question> [--no-wait] [--json]
@@ -109,10 +109,7 @@ function showSnapshot(snapshot, json) {
   const lines = [answer];
   if (sources.length) lines.push('', 'Sources', ...sources.map(source => `- ${source.title}${source.url ? ` (${source.url})` : ''}`));
   if (missing?.length) lines.push('', 'Missing information', ...missing.map(item => `- ${item}`));
-  if (snapshot.billing?.status === 'settled') lines.push('', `Credits charged: ${snapshot.billing.credits_charged}`);
-  else if (snapshot.billing) lines.push('', `Credits: ${snapshot.billing.status}`);
-  if (snapshot.balance?.status === 'available') lines.push(`Available credits: ${snapshot.balance.balance}`);
-  else if (snapshot.balance) lines.push('Credit balance is unavailable.');
+  appendCredits(lines, snapshot);
   return { exitCode, stdout: lines.join('\n') };
 }
 
