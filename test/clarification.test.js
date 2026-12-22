@@ -68,3 +68,14 @@ test('read-only lookup restores the form and JSON responds on the same task only
   await reply({ answers });
   assert.deepEqual(calls.slice(1), [['POST', '/api/v1/cue/tasks/' + id + '/confirm', { ...base, disposition: 'answer', answers }]]);
 });
+
+test('JSON clarification accepts long multibyte answers but keeps input bounded', async () => {
+  const { readResearchInput, researchInteraction, researchResponse } = await import('../bin/research-interaction.js');
+  const { Readable } = await import('node:stream');
+  const interaction_id = researchInteraction(pending, apiKey);
+  const value = '财报'.repeat(2000);
+  const input = Buffer.from(JSON.stringify({ action: 'respond', interaction_id, choice_id: 'start', answers: { f0: value } }));
+  const text = await readResearchInput(Readable.from([input.subarray(0, 8192), input.subarray(8192)]));
+  assert.equal(researchResponse(text, apiKey).body.answers.f0, value);
+  await assert.rejects(readResearchInput(Readable.from([Buffer.alloc(256 * 1024 + 1)])), /too large/);
+});

@@ -5,6 +5,8 @@ import { isTaskId } from './api.js';
 const interactionPattern = /^interaction_([a-zA-Z0-9_-]+)\.([a-zA-Z0-9_-]{43})$/;
 const scheduleInteractionPattern = /^schedule_interaction_([a-zA-Z0-9_-]+)\.([a-zA-Z0-9_-]{43})$/;
 const maxInputBytes = 8192;
+// Research forms accept up to 64 KiB of answers inside a larger JSON request.
+const maxResearchRequestBytes = 256 * 1024;
 
 function sign(apiKey, encoded, purpose = 'cue:research:confirmation:v1\0') {
   return createHmac('sha256', apiKey).update(purpose).update(encoded).digest('base64url');
@@ -52,7 +54,7 @@ export async function readResearchInput(stream) {
   let bytes = 0;
   for await (const chunk of stream) {
     bytes += chunk.length;
-    if (bytes > maxInputBytes) throw new Error('The response is too large.');
+    if (bytes > maxResearchRequestBytes) throw new Error('The response is too large.');
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString('utf8');
@@ -77,7 +79,7 @@ export function researchInteraction(snapshot, apiKey) {
 }
 
 export function researchResponse(input, apiKey, now = Date.now()) {
-  if (typeof input !== 'string' || Buffer.byteLength(input) > maxInputBytes) return undefined;
+  if (typeof input !== 'string' || Buffer.byteLength(input) > maxResearchRequestBytes) return undefined;
   try {
     const { action, interaction_id: id, choice_id: choice, answers, disposition } = JSON.parse(input);
     if (action !== 'respond' || !isTaskId(choice) || typeof id !== 'string') return undefined;
@@ -89,7 +91,7 @@ export function researchResponse(input, apiKey, now = Date.now()) {
     if (!isTaskId(task) || typeof revision !== 'string' || !revision
       || !Array.isArray(choices) || !choices.includes(choice) || !approvalIsCurrent(expires, now)) return undefined;
     const body = { choice_id: choice, plan_revision: revision };
-    if (!fields) return answers === undefined && disposition === undefined ? { task, body } : undefined;
+    if (!fields) return Buffer.byteLength(input) <= maxInputBytes && answers === undefined && disposition === undefined ? { task, body } : undefined;
     if (disposition === 'proceed_best_effort' && answers === undefined) return { task, body: { ...body, disposition } };
     if (disposition !== undefined && disposition !== 'answer') return undefined;
     if (!answers || typeof answers !== 'object' || Array.isArray(answers) || !Object.keys(answers).length) return undefined;
