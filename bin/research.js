@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { parseArgs, stripVTControlCharacters } from 'node:util';
 
-import { failure, isTaskId, pollTaskSnapshot, requestTaskSnapshot, taskProgressReporter } from './api.js';
+import { acceptedTaskError, failure, isTaskId, pollTaskSnapshot, requestTaskSnapshot, taskProgressReporter } from './api.js';
 import { taskCredential } from './credentials.js';
 import { addTaskCredits, withValidatedBilling } from './credit.js';
 import { researchInteraction, researchResponse } from './research-interaction.js';
@@ -242,6 +242,8 @@ export async function deliverResearch(snapshot, {
   const validate = (data, id) => validSnapshot(data, id) && (!routed || data.resolved_kind === 'research');
   const send = options => requestTaskSnapshot(request, key, validate, options);
   const delivered = result => ({ ...result, confirmDelivery: reservation?.confirmDelivery });
+  const readError = (reply, confirming = false) =>
+    delivered(acceptedTaskError(requestFailure(json, reply, snapshot.id, confirming), snapshot));
   const deliverSnapshot = () => {
     const interactionKey = task && !snapshot.confirmation?.form ? undefined : key;
     return delivered(render(snapshot, json, interactionKey));
@@ -250,7 +252,7 @@ export async function deliverResearch(snapshot, {
 
   const polling = { waitMs, pollIntervalMs, reportProgress: taskProgressReporter(json ? undefined : onProgress) };
   const prepared = await pollTaskSnapshot(send, snapshot, polling);
-  if (!prepared.snapshot) return delivered(requestFailure(json, prepared, snapshot.id));
+  if (!prepared.snapshot) return readError(prepared);
   snapshot = prepared.snapshot;
   if (snapshot.status === 'needs_confirmation' && !json && !task) {
     const { form, choices } = snapshot.confirmation;
@@ -261,10 +263,10 @@ export async function deliverResearch(snapshot, {
         task: snapshot.id,
         body: { choice_id: choiceId, plan_revision: snapshot.confirmation.plan_revision, ...response },
       });
-      if (!confirmation.snapshot) return delivered(requestFailure(json, confirmation, snapshot.id, true));
+      if (!confirmation.snapshot) return readError(confirmation, true);
       snapshot = confirmation.snapshot;
       const current = await pollTaskSnapshot(send, snapshot, polling);
-      if (!current.snapshot) return delivered(requestFailure(json, current, snapshot.id));
+      if (!current.snapshot) return readError(current);
       snapshot = current.snapshot;
     }
   }

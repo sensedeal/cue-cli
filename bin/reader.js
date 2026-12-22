@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { parseArgs, stripVTControlCharacters } from 'node:util';
 
-import { failure, isTaskId, pollTaskSnapshot, requestTaskSnapshot, taskProgressReporter } from './api.js';
+import { acceptedTaskError, failure, isTaskId, pollTaskSnapshot, requestTaskSnapshot, taskProgressReporter } from './api.js';
 import { taskCredential } from './credentials.js';
 import { addTaskCredits, isCreditAmount, withValidatedBilling } from './credit.js';
 import { checkLocalSource, requestUploadReference, sameLocalSource } from './reader-local.js';
@@ -303,7 +303,7 @@ export async function runReader(args, {
   const current = await pollTaskSnapshot(send, accepted.snapshot, {
     waitMs, pollIntervalMs, reportProgress: taskProgressReporter(json ? undefined : onProgress),
   });
-  if (!current.snapshot) return delivered(requestFailure(json, current, accepted.snapshot.id));
+  if (!current.snapshot) return delivered(acceptedTaskError(requestFailure(json, current, accepted.snapshot.id), accepted.snapshot));
   let { snapshot } = current;
   if (snapshot.status === 'completed') snapshot = await addTaskCredits(snapshot, request, key);
   return delivered(render(snapshot, json));

@@ -88,3 +88,14 @@ export function failure(json, exitCode, code, message, retryable = false) {
   }
   return { exitCode, stderr: message };
 }
+
+// Retain only the last verified reference. The failed read cannot establish a status.
+export function acceptedTaskError(result, { id, kind, resolved_kind }) {
+  if (result.stdout) {
+    const { error } = JSON.parse(result.stdout);
+    return { ...result, stdout: JSON.stringify({ id, kind, resolved_kind, error }) };
+  }
+  const resume = 'cue ' + kind + ' --task ' + id;
+  if (result.stderr.includes(resume)) return result;
+  return { ...result, stderr: result.stderr + ' Check the original task with ' + resume + '.' };
+}

@@ -47,6 +47,18 @@ Check `resolved_kind` for `search` or `research`. Research starts immediately by
 
 Each research request runs once. Manage recurring reports on the Cue website or in your external agent. Use the original scheduler to pause or resume an existing plan. Each agent trigger can run one ordinary research task.
 
+## Resume a task
+
+If a status check fails after Cue accepted a task, keep its ID. With `--json`, the error can include `id`, `kind` and, for automatically routed questions, `resolved_kind`. Restore access to the same account and run the matching command. Submitting the question again can start another paid task.
+
+```sh
+cue search --task "$ID" --json
+cue research --task "$ID" --json
+cue reader --task "$ID" --json
+```
+
+Use `cue credit usage --task "$ID" --json` to check the original charge. An unavailable charge is still unknown.
+
 ## Command help
 
 ```sh

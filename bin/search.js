@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 
-import { apiBase, failure, isTaskId, pollTaskSnapshot, taskProgressReporter } from './api.js';
+import { apiBase, acceptedTaskError, failure, isTaskId, pollTaskSnapshot, taskProgressReporter } from './api.js';
 import { taskCredential } from './credentials.js';
 import { addTaskCredits, withValidatedBilling } from './credit.js';
 
@@ -185,7 +185,10 @@ export async function deliverSearch(snapshot, {
   }, snapshot, {
     waitMs, pollIntervalMs, reportProgress: taskProgressReporter(json ? undefined : onProgress),
   });
-  if (!current.snapshot) return failure(json, current.exitCode, current.code, current.message);
+  if (!current.snapshot) {
+    const error = failure(json, current.exitCode, current.code, current.message);
+    return { ...acceptedTaskError(error, snapshot), confirmDelivery: reservation?.confirmDelivery };
+  }
   snapshot = current.snapshot;
 
   if (snapshot.status === 'completed') snapshot = await addTaskCredits(snapshot, request, key);
