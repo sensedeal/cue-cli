@@ -48,3 +48,16 @@ test('uses the three Cue capability names in Chinese help', () => {
   assert.match(result.stdout, /^  research +深度调研/m);
   assert.match(result.stdout, /^  reader +内容解析/m);
 });
+
+test('invalid command lines do not echo input or break JSON consumers', () => {
+  for (const args of [['--key=private-example'], ['private-example'], ['update', '--key=private-example']]) {
+    const result = runCue(...args, '--json');
+    assert.equal(result.status, 2);
+    assert.equal(result.stderr, '');
+    assert.equal(JSON.parse(result.stdout).error.code, 'invalid_arguments');
+    assert.doesNotMatch(result.stdout, /private-example/);
+  }
+  const text = runCue('--key=private-example');
+  assert.equal(text.status, 2);
+  assert.doesNotMatch(text.stderr, /private-example/);
+});

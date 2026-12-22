@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { failure } from './api.js';
 import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { loadRuntimeCueCredential } from './credential-vault.js';
@@ -54,6 +55,13 @@ Options:
 
 const args = process.argv.slice(2);
 
+function invalidArguments(message) {
+  const result = failure(args.includes('--json'), 2, 'invalid_arguments', message);
+  if (result.stdout) console.log(result.stdout);
+  else console.error(result.stderr);
+  process.exitCode = result.exitCode;
+}
+
 async function writeLine(stream, line) {
   if (!line) return;
   await new Promise((resolve, reject) => stream.write(`${line}\n`, error => error ? reject(error) : resolve()));
@@ -89,8 +97,7 @@ if (args[0] === 'update') {
   } else if (args.length === 2 && ['--help', '-h'].includes(args[1])) {
     console.log(zh ? '用法: cue update [--json]\n--json 只检查版本，不安装。' : 'Usage: cue update [--json]\n--json checks only and never installs.');
   } else if (args.length !== 1) {
-    console.error('Usage: cue update [--json]');
-    process.exitCode = 2;
+    invalidArguments('Usage: cue update [--json]');
   } else {
     const result = await checkUpdate({ force: true });
     if (!result.latest) {
@@ -160,6 +167,6 @@ if (args[0] === 'update') {
     }
   }
 } else {
-  console.error(`Unknown argument ${JSON.stringify(args[0])}. Run cue --help.`);
-  process.exitCode = 2;
+  const flag = /^--?[a-z][a-z-]*$/i.test(args[0]) ? ' ' + args[0] : '';
+  invalidArguments(`Unknown argument${flag}. Run cue --help.`);
 }
