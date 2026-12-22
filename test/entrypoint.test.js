@@ -20,12 +20,12 @@ test('prints the package version on stdout', () => {
   assert.equal(result.stderr, '');
 });
 
-test('shows the five top-level commands in the Usage', () => {
+test('shows the top-level commands in the Usage', () => {
   const result = runCue('--help');
 
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /^(Usage|用法): cue /m);
-  for (const command of ['research', 'search', 'reader', 'login', 'credit']) {
+  for (const command of ['research', 'search', 'reader', 'login', 'credit', 'update']) {
     assert.match(result.stdout, new RegExp(`^  ${command} +`, 'm'));
   }
   assert.equal(result.stderr, '');

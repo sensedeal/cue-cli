@@ -14,13 +14,15 @@ import { readResearchInput } from './research-interaction.js';
 import { showSchedulePreview } from './research-schedule-create.js';
 import { showScheduleChoices } from './research-schedules.js';
 import { runSearch } from './search.js';
+import { checkUpdate, offerUpdate } from './update.js';
 import { reserveSubmission } from './task-submission.js';
 
 const commands = { credit: runCredit, login: runLogin, reader: runReader, research: runResearch, search: runSearch };
 const runningMessages = { search: 'Searching Cue…', research: 'Research is running…', reader: 'Reading your source…' };
 
 const locale = process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || '';
-const usage = /^zh(?:$|[_.-])/i.test(locale) ? `用法: cue <命令> [选项]
+const zh = /^zh(?:$|[_.-])/i.test(locale);
+const usage = zh ? `用法: cue <命令> [选项]
       cue "<问题>" [--json] [--no-wait]
 
 直接提问时由 Cue 选择数据快查或深度调研。默认直接执行并可能消耗积分。需要先澄清时用 cue research "问题" --clarify。
@@ -31,6 +33,7 @@ const usage = /^zh(?:$|[_.-])/i.test(locale) ? `用法: cue <命令> [选项]
   reader    内容解析，处理网页或本地文件。
   login     登录和管理 API Key。
   credit    查询积分和任务用量。
+  update    检查新版本，确认后更新。
 
 选项:
   -h, --help     显示帮助。
@@ -45,6 +48,7 @@ Commands:
   reader    Parse a URL or a local file.
   login     Authorize this device and manage API keys.
   credit    Check Cue credits.
+  update    Check for a newer stable version and ask before installing.
 
 Options:
   -h, --help     Show this help.
@@ -93,7 +97,35 @@ async function confirmScheduleCreation(draft) {
   }
 }
 
-if (args.length === 0 || (args.length === 1 && ['-h', '--help'].includes(args[0]))) {
+const interactive = process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY && !process.env.CI;
+const updateFailure = zh ? '未能确认更新成功。请检查 npm 全局安装并运行 cue --version。'
+  : 'Update could not be verified. Check your global npm installation and run cue --version.';
+
+if (args[0] === 'update') {
+  if (args.length === 2 && args[1] === '--json') {
+    console.log(JSON.stringify(await checkUpdate()));
+  } else if (args.length === 2 && ['--help', '-h'].includes(args[1])) {
+    console.log(zh ? '用法: cue update [--json]\n--json 只检查版本，不安装。' : 'Usage: cue update [--json]\n--json checks only and never installs.');
+  } else if (args.length !== 1) {
+    console.error('Usage: cue update [--json]');
+    process.exitCode = 2;
+  } else {
+    const result = await checkUpdate({ force: true });
+    if (!result.latest) {
+      console.error(zh ? '暂时无法检查更新。' : 'Could not check for updates.');
+      process.exitCode = 1;
+    } else if (!result.update_available || !interactive) {
+      console.log(`Cue CLI ${result.current} · npm latest ${result.latest}`);
+    } else {
+      try {
+        await writeLine(process.stderr, await offerUpdate(result, askTerminal, zh));
+      } catch {
+        console.error(updateFailure);
+        process.exitCode = 1;
+      }
+    }
+  }
+} else if (args.length === 0 || (args.length === 1 && ['-h', '--help'].includes(args[0]))) {
   console.log(usage);
 } else if (args.length === 1 && ['-V', '--version'].includes(args[0])) {
   const packageFile = new URL('../package.json', import.meta.url);
@@ -111,6 +143,8 @@ if (args.length === 0 || (args.length === 1 && ['-h', '--help'].includes(args[0]
   } : undefined;
   const keysRequested = args[0] === 'login' && args[1] === 'keys';
   const command = keysRequested ? runLoginKeys : Object.hasOwn(commands, args[0]) ? commands[args[0]] : runQuestion;
+  const check = interactive && !args.some(arg => ['--json', '--no-wait', '--help', '-h'].includes(arg))
+    ? checkUpdate().catch(() => undefined) : undefined;
   const result = await command(command === runQuestion ? args : args.slice(keysRequested ? 2 : 1), {
     loadCredential: () => loadRuntimeCueCredential(process.env),
     authorize: options => authorizeTask({ ...options, onPending }),
@@ -139,6 +173,14 @@ if (args.length === 0 || (args.length === 1 && ['-h', '--help'].includes(args[0]
   }
   process.exitCode = result.exitCode;
   await writeLine(process.stderr, await result.sentinelLink?.());
+  if (check && result.exitCode === 0) {
+    try {
+      const update = await check;
+      if (update) await writeLine(process.stderr, await offerUpdate(update, askTerminal, zh));
+    } catch {
+      console.error(updateFailure);
+    }
+  }
 } else {
   console.error(`Unknown argument ${JSON.stringify(args[0])}. Run cue --help.`);
   process.exitCode = 2;

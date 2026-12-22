@@ -13,6 +13,8 @@ npm install --global @cueai/cue-cli@2.0.0
 cue --version
 ```
 
+如果 `cue --help` 列出了 `update`，交互式命令每天检查一次稳定版。发现新版时，会在返回结果后询问是否更新全局 npm 安装，直接回车即可跳过。用 `cue update` 立即检查，`cue update --json` 只查询每日检查结果，不安装。普通 JSON 命令不会弹出更新提示。
+
 ## 登录
 
 运行 `cue login`，按终端提示扫描二维码或打开链接，完成设备授权。发起新的数据快查、深度调研或内容解析任务时，如果需要设备授权，CLI 也会自动发起登录。

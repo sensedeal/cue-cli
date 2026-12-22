@@ -13,6 +13,8 @@ npm install --global @cueai/cue-cli@2.0.0
 cue --version
 ```
 
+If `cue --help` lists `update`, interactive commands check for a newer stable release once a day and ask before updating the global npm installation. Press Enter to skip. Use `cue update` to check now. `cue update --json` reads the daily check without installing. Regular JSON commands never prompt for updates.
+
 ## Sign in
 
 Run `cue login`, then scan the QR code or open the link in your terminal to authorize your device. If a new search, research, or content parsing task requires authorization, the CLI starts the sign-in flow automatically.
