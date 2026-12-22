@@ -4,13 +4,9 @@ import { parseArgs, stripVTControlCharacters } from 'node:util';
 import { failure, isTaskId, pollTaskSnapshot, requestTaskSnapshot, taskProgressReporter } from './api.js';
 import { taskCredential } from './credentials.js';
 import { addTaskCredits, withValidatedBilling } from './credit.js';
-import { researchInteraction, researchResponse, scheduleResponse, selectedSchedule } from './research-interaction.js';
+import { researchInteraction, researchResponse } from './research-interaction.js';
 import { researchReportBody } from './research-report.js';
-import { researchScheduleIntent } from './research-schedule-intent.js';
-import { scheduleCreationIntent, scheduleUsage } from './research-schedule-create-intent.js';
-import { confirmScheduleCreation, createSchedulePreview, scheduleInputFailure } from './research-schedule-create.js';
-import { runResearchSchedule } from './research-schedules.js';
-import { sentinelAfterDelivery } from './sentinel-handoff.js';
+import { isPlanRequest, planUnavailable } from './one-time.js';
 
 const usage = `Usage:
   cue research <question> [--buddy <name> | --clarify] [--no-wait] [--json]
@@ -26,20 +22,7 @@ Options:
 
 Research starts immediately and may use credits. --no-wait still submits.
 For a JSON form, send action "respond", interaction_id, choice_id and answers on stdin.
-
-Schedule management examples:
-  cue research "查看定时计划"
-  cue research "查看搭子「投顾」的计划「投顾早报」"
-  cue research "查看计划「投顾早报」今天的历史" --json
-  cue research "暂停计划「投顾早报」"
-  cue research "恢复计划「投顾早报」"
-For schedule_ambiguous, send action "select_schedule" and the chosen entry's interaction_id on stdin.
-
-Schedule creation (one independent plan):
-  ${scheduleUsage}
-One question per schedule. In a terminal, confirm the displayed plan to save it.
-For JSON confirmation, send action "confirm_schedule" and its interaction_id on stdin.
-Include an offered choice_id when the schedule preview has multiple buddy matches.`;
+Manage recurring tasks on the Cue website or in your agent.`;
 
 const active = ['preparing', 'running'];
 const terminalErrors = ['failed', 'canceled', 'expired'];
@@ -177,8 +160,8 @@ async function confirmResearch(send, approval) {
 }
 
 export async function runResearch(args, {
-  apiKey, loadCredential, authorize, reserveSubmission, choose, clarifyForm, chooseSchedule, confirmSchedule, readInput, onProgress, terminalResult,
-  fetch: request = globalThis.fetch, now = Date.now, independentSchedules = true,
+  apiKey, loadCredential, authorize, reserveSubmission, choose, clarifyForm, readInput, onProgress,
+  fetch: request = globalThis.fetch,
   waitMs = 60000, pollIntervalMs = 1000,
 } = {}) {
   let parsed;
@@ -200,60 +183,32 @@ export async function runResearch(args, {
     : isTaskId(task) && positionals.length === 0;
   if (!valid && !responding) return failure(json, 2, 'invalid_arguments', 'Enter one research question, a task ID, or a JSON response. Run cue research --help.');
 
-  const schedule = !task && query ? researchScheduleIntent(query) : undefined;
-  const creation = !schedule && !task && query ? scheduleCreationIntent(query) : undefined;
   if (buddy !== undefined && (!buddy.trim() || clarify)) {
     return failure(json, 2, 'invalid_arguments', 'Use an exact buddy name without --clarify.');
   }
-  if ((clarify || buddy !== undefined) && (task || responding || schedule || creation)) {
+  if ((clarify || buddy !== undefined) && (task || responding)) {
     return failure(json, 2, 'invalid_arguments', '--buddy and --clarify are only for new, one-time research.');
   }
+  if (query && isPlanRequest(query)) return planUnavailable(json);
+  let input;
+  if (responding) {
+    try {
+      input = await readInput();
+      if (['confirm_schedule', 'select_schedule'].includes(JSON.parse(input)?.action)) return planUnavailable(json);
+    } catch {
+      return failure(json, 2, 'invalid_interaction', 'Enter a valid research response.');
+    }
+  }
   const researchOptions = buddy ? { buddy_name: buddy.trim() } : clarify ? { clarify: true } : {};
-  if (creation?.error) return scheduleInputFailure(json, creation.error);
-  if (independentSchedules && schedule?.item !== undefined) return scheduleInputFailure(json, 'independent_schedules_only');
-  const mutatingSchedule = ['pause', 'resume'].includes(schedule?.action);
-  if (schedule?.history && mutatingSchedule) {
-    return failure(json, 2, 'invalid_schedule_intent', 'Use separate requests for schedule history and pause or resume.');
-  }
-
-  if (schedule?.item !== undefined && !mutatingSchedule) {
-    return failure(json, 2, 'invalid_schedule_intent', 'Use a schedule item selector with pause or resume.');
-  }
-  if (schedule?.item === '') {
-    return failure(json, 2, 'schedule_item_required', 'Enter the exact audience item label or ref.');
-  }
-
   const credential = await taskCredential({ apiKey, loadCredential, authorize: responding ? undefined : authorize, json, noWait });
   if (credential.result) return credential.result;
   if (credential.error) return failure(json, 3, credential.error.code, credential.error.message);
   const key = credential.apiKey;
   const send = options => requestTaskSnapshot(request, key, validSnapshot, options);
 
-  if (creation) return createSchedulePreview(creation.body, {
-    request, key, json, confirmSchedule: noWait ? undefined : confirmSchedule, reserveSubmission,
-  });
-  if (schedule) return runResearchSchedule(schedule, {
-    request, key, sendTask: send, renderTask: snapshot => render(snapshot, false), json, chooseSchedule, now, independentSchedules,
-  });
-
   let response;
   if (responding) {
     try {
-      const input = await readInput();
-      const selection = independentSchedules && selectedSchedule(input, key);
-      if (selection) {
-        if (!selection.selected) return failure(json, 2, 'invalid_schedule_interaction',
-          'Choose an offered schedule using the same Cue credential.');
-        return runResearchSchedule(selection, {
-          request, key, sendTask: send, json, independentSchedules, now: () => selection.requestedAt,
-        });
-      }
-      const scheduleApproval = scheduleResponse(input, key);
-      if (scheduleApproval) {
-        if (!scheduleApproval.draftId) return failure(json, 2, 'invalid_schedule_interaction',
-          'The schedule confirmation could not be verified. Use an unexpired preview and the same Cue credential.');
-        return confirmScheduleCreation(scheduleApproval, { request, key, json });
-      }
       response = researchResponse(input, key);
     } catch {
       response = undefined;
@@ -276,12 +231,12 @@ export async function runResearch(args, {
   if (!initial.snapshot) return requestFailure(json, initial, response?.task ?? task, Boolean(response));
 
   return deliverResearch(initial.snapshot, {
-    request, key, task, json, noWait, choose, clarifyForm, reservation, terminalResult, onProgress, waitMs, pollIntervalMs,
+    request, key, task, json, noWait, choose, clarifyForm, reservation, onProgress, waitMs, pollIntervalMs,
   });
 }
 
 export async function deliverResearch(snapshot, {
-  request, key, task, json, noWait, choose, clarifyForm, reservation, terminalResult, onProgress, waitMs = 60000, pollIntervalMs = 1000,
+  request, key, task, json, noWait, choose, clarifyForm, reservation, onProgress, waitMs = 60000, pollIntervalMs = 1000,
 }) {
   const routed = snapshot.resolved_kind === 'research';
   const validate = (data, id) => validSnapshot(data, id) && (!routed || data.resolved_kind === 'research');
@@ -289,9 +244,7 @@ export async function deliverResearch(snapshot, {
   const delivered = result => ({ ...result, confirmDelivery: reservation?.confirmDelivery });
   const deliverSnapshot = () => {
     const interactionKey = task && !snapshot.confirmation?.form ? undefined : key;
-    const result = render(snapshot, json, interactionKey);
-    const lookup = sentinelAfterDelivery(snapshot, { enabled: terminalResult && !json, request, key });
-    return delivered(lookup ? { ...result, sentinelLink: lookup } : result);
+    return delivered(render(snapshot, json, interactionKey));
   };
   if (noWait) return deliverSnapshot();
 

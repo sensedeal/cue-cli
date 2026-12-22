@@ -45,6 +45,8 @@ Check `resolved_kind` for `search` or `research`. Research starts immediately by
 - **Deep research** · `cue research "Compare public reports on China's energy storage industry from the past two years"` generates a report with sources. Check `cue research --help` for optional flags. Use `--buddy "Exact name"` to select a specific buddy or `--clarify` to refine the scope first. These options are mutually exclusive and require explicit research.
 - **Content parsing** · `cue reader https://cuecue.cn` parses a web page, and `cue reader ./notes.pdf` parses a local file. Installing Cue CLI also installs Omni Reader Bridge for local file parsing.
 
+Each research request runs once. Manage recurring reports on the Cue website or in your external agent. Use the original scheduler to pause or resume an existing plan. Each agent trigger can run one ordinary research task.
+
 ## Command help
 
 ```sh

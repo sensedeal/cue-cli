@@ -11,8 +11,6 @@ import { runLoginKeys } from './login-keys.js';
 import { runReader } from './reader.js';
 import { collectAnswers, runResearch, showChoices } from './research.js';
 import { readResearchInput } from './research-interaction.js';
-import { showSchedulePreview } from './research-schedule-create.js';
-import { showScheduleChoices } from './research-schedules.js';
 import { runSearch } from './search.js';
 import { checkUpdate, offerUpdate } from './update.js';
 import { reserveSubmission } from './task-submission.js';
@@ -81,22 +79,6 @@ async function chooseResearchPlan(confirmation) {
   if (/^[12]$/.test(selection)) return confirmation.choices[Number(selection) - 1]?.id;
 }
 
-async function chooseResearchSchedule(schedules) {
-  const selection = await askTerminal('Choose a schedule number, or press Enter to stop: ', showScheduleChoices(schedules));
-  if (/^[1-9][0-9]*$/.test(selection)) return schedules[Number(selection) - 1]?.schedule_id;
-}
-
-async function confirmScheduleCreation(draft) {
-  const { choices } = draft.plan;
-  if (choices.length === 1) {
-    const answer = await askTerminal('Save this independent schedule? [y/N] ', showSchedulePreview(draft));
-    if (/^y(?:es)?$/i.test(answer)) return choices[0].id;
-  } else {
-    const answer = await askTerminal('Choose a buddy number to save this schedule, or press Enter to stop: ', showSchedulePreview(draft));
-    if (/^[1-9][0-9]*$/.test(answer)) return choices[Number(answer) - 1]?.id;
-  }
-}
-
 const interactive = process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY && !process.env.CI;
 const updateFailure = zh ? '未能确认更新成功。请检查 npm 全局安装并运行 cue --version。'
   : 'Update could not be verified. Check your global npm installation and run cue --version.';
@@ -152,9 +134,6 @@ if (args[0] === 'update') {
     choose: process.stdin.isTTY && process.stdout.isTTY ? chooseResearchPlan : undefined,
     clarifyForm: process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY
       ? form => collectAnswers(form, askTerminal) : undefined,
-    chooseSchedule: process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY ? chooseResearchSchedule : undefined,
-    confirmSchedule: process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY ? confirmScheduleCreation : undefined,
-    terminalResult: process.stdout.isTTY && process.stderr.isTTY,
     readInput: process.stdin.isTTY ? undefined : () => readResearchInput(process.stdin),
     onPending,
     onLocalReaderAccepted: process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY ? taskId => {
@@ -172,7 +151,6 @@ if (args[0] === 'update') {
     await writeLine(process.stderr, 'Cue kept the local submission recovery state.');
   }
   process.exitCode = result.exitCode;
-  await writeLine(process.stderr, await result.sentinelLink?.());
   if (check && result.exitCode === 0) {
     try {
       const update = await check;

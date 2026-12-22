@@ -51,7 +51,7 @@ export async function withSubmissionLock(path, action) {
 }
 
 export async function reserveSubmission({ apiKey, query, kind = 'search', clarify = false, buddy_name, env = process.env }) {
-  if (!['search', 'research', 'reader', 'research-schedule', 'auto'].includes(kind)) throw new Error('Invalid submission kind.');
+  if (!['search', 'research', 'reader', 'auto'].includes(kind)) throw new Error('Invalid submission kind.');
   const directory = join(cueConfigDir(env), 'pending-' + kind);
   await mkdir(directory, { mode: 0o700, recursive: true });
   if (!(await lstat(directory)).isDirectory()) throw new Error('Invalid submission state directory.');
