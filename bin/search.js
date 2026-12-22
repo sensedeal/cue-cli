@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 
-import { apiBase, failure, isTaskId, taskProgressReporter } from './api.js';
+import { apiBase, failure, isTaskId, pollTaskSnapshot, taskProgressReporter } from './api.js';
 import { taskCredential } from './credentials.js';
 import { addTaskCredits, withValidatedBilling } from './credit.js';
 
@@ -80,6 +80,7 @@ async function requestTask(request, apiKey, { task, query, idempotencyKey, timeo
         code: 'unavailable',
         message: 'Cue Search is unavailable.',
         retryable: response.status === 429 || uncertain,
+        retryAfter: response.headers?.get('retry-after'),
         retrySubmission: !task && uncertain && !response.headers.has('retry-after'),
       };
     }
@@ -168,21 +169,11 @@ export async function runSearch(args, {
   });
   if (noWait) return delivered();
 
-  const reportProgress = taskProgressReporter(json ? undefined : onProgress);
-  reportProgress?.(snapshot);
-  const deadline = performance.now() + waitMs;
-  while (activeStatuses.includes(snapshot.status) && deadline - performance.now() > pollIntervalMs) {
-    await delay(pollIntervalMs);
-    const timeoutMs = Math.min(15000, Math.floor(deadline - performance.now()));
-    if (timeoutMs <= 0) break;
-    const current = await requestTask(request, key, { task: snapshot.id, timeoutMs });
-    if (current.snapshot) {
-      snapshot = current.snapshot;
-      reportProgress?.(snapshot);
-    } else if (!current.retryable) {
-      return failure(json, current.exitCode, current.code, current.message);
-    }
-  }
+  const current = await pollTaskSnapshot(options => requestTask(request, key, options), snapshot, {
+    waitMs, pollIntervalMs, reportProgress: taskProgressReporter(json ? undefined : onProgress),
+  });
+  if (!current.snapshot) return failure(json, current.exitCode, current.code, current.message);
+  snapshot = current.snapshot;
 
   if (snapshot.status === 'completed') snapshot = await addTaskCredits(snapshot, request, key);
   return delivered();

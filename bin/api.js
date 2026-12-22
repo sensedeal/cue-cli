@@ -26,7 +26,7 @@ export async function requestCueJson(request, apiKey, path, { body, idempotencyK
       method, headers, body: JSON.stringify(body),
       redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
     });
-    if (!response.ok) return { status: response.status };
+    if (!response.ok) return { status: response.status, retryAfter: response.headers?.get('retry-after') };
     return { data: await response.json().catch(() => undefined) };
   } catch {
     return { status: 503 };
@@ -43,19 +43,35 @@ export function taskProgressReporter(onProgress) {
   };
 }
 
+function retryAfterMs(value) {
+  const hint = value?.trim();
+  if (!hint) return 0;
+  if (/^\d+$/.test(hint)) return Number(hint) * 1000;
+  const date = Date.parse(hint);
+  return Number.isFinite(date) ? Math.max(0, date - Date.now()) : 0;
+}
+
 export async function pollTaskSnapshot(query, snapshot, { waitMs, pollIntervalMs, reportProgress }) {
   const deadline = performance.now() + waitMs;
+  let interval = pollIntervalMs;
+  let backoff = 0;
   reportProgress?.(snapshot);
-  while (activeStatuses.includes(snapshot.status) && deadline - performance.now() > pollIntervalMs) {
-    await delay(pollIntervalMs);
+  while (activeStatuses.includes(snapshot.status) && deadline - performance.now() > interval) {
+    await delay(interval);
     const timeoutMs = Math.min(15000, Math.floor(deadline - performance.now()));
     if (timeoutMs <= 0) break;
     const current = await query({ task: snapshot.id, timeoutMs });
     if (current.snapshot) {
       snapshot = current.snapshot;
+      interval = pollIntervalMs;
+      backoff = 0;
       reportProgress?.(snapshot);
-    } else if (current.invalid || (![408, 429].includes(current.status) && current.status < 500)) {
-      return current;
+    } else {
+      const retryable = current.retryable ?? ([408, 429].includes(current.status) || current.status >= 500);
+      if (current.invalid || !retryable) return current;
+      // Back off reads only. Never replace the accepted task with a new submission.
+      backoff = Math.min(15000, Math.max(1000, pollIntervalMs, backoff) * 2);
+      interval = Math.max(pollIntervalMs, backoff, retryAfterMs(current.retryAfter)) + Math.floor(Math.random() * 250);
     }
   }
   return { snapshot };
