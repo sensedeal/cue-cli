@@ -13,7 +13,7 @@ import { runResearchSchedule } from './research-schedules.js';
 import { sentinelAfterDelivery } from './sentinel-handoff.js';
 
 const usage = `Usage:
-  cue research <question> [--no-wait] [--json]
+  cue research <question> [--clarify] [--no-wait] [--json]
   cue research --task <ID> [--no-wait] [--json]
   cue research --json [--no-wait] < response.json
 
@@ -21,9 +21,10 @@ Options:
   -h, --help  Show this help.
   --no-wait   Return the current task snapshot immediately.
   --json      Write one JSON object to stdout.
+  --clarify   Ask follow-up questions before running one research task.
 
-Cue prepares a plan for your approval before starting paid research.
-For a JSON plan, send action "respond", its interaction_id, and your choice_id on stdin.
+Research starts immediately and may use credits. --no-wait still submits.
+For a JSON form, send action "respond", interaction_id, choice_id and answers on stdin.
 
 Schedule management examples:
   cue research "查看定时计划"
@@ -42,9 +43,43 @@ Include an offered choice_id when the schedule preview has multiple buddy matche
 const active = ['preparing', 'running'];
 const terminalErrors = ['failed', 'canceled', 'expired'];
 
+function validForm(form) {
+  return Array.isArray(form?.fields) && form.fields.length > 0
+    && form.fields.every(field => typeof field?.key === 'string' && /^f\d+$/.test(field.key) && typeof field.question === 'string'
+      && (field.type === 'input' || (['radio', 'checkbox'].includes(field.type)
+        && Array.isArray(field.options) && field.options.length > 0 && field.options.every(v => typeof v === 'string'))))
+    && new Set(form.fields.map(f => f.key)).size === form.fields.length;
+}
+
+export async function collectAnswers(form, ask) {
+  const answers = {};
+  for (const { key, question, type, options } of form.fields) {
+    const lines = [question];
+    if (type !== 'input') lines.push(...options.map((value, i) => (i + 1) + '. ' + value));
+    const hint = type === 'input' ? 'Text' : type === 'radio' ? 'One number' : 'Numbers separated by commas';
+    for (;;) {
+      const value = await ask(hint + ' (Enter leaves blank, :skip proceeds without answers): ', terminalText(lines.join('\n')));
+      if (value === undefined) return;
+      if (value === ':skip') return { disposition: 'proceed_best_effort' };
+      if (!value) break;
+      if (type === 'input') answers[key] = value;
+      else {
+        const indices = value.split(/[,，]/).map(part => part.trim());
+        if (type === 'radio' && indices.length !== 1 || new Set(indices).size !== indices.length
+          || !indices.every(i => /^[1-9]\d*$/.test(i) && Number(i) <= options.length)) continue;
+        const selected = indices.map(i => options[Number(i) - 1]);
+        answers[key] = type === 'radio' ? selected[0] : selected;
+      }
+      break;
+    }
+  }
+  if (Object.keys(answers).length) return { disposition: 'answer', answers };
+}
+
 function isConfirmation(confirmation) {
   return typeof confirmation?.plan_revision === 'string' && confirmation.plan_revision.length > 0
     && Array.isArray(confirmation.choices) && confirmation.choices.length > 0 && confirmation.choices.length <= 2
+    && (confirmation.form == null || (confirmation.choices.length === 1 && validForm(confirmation.form)))
     && confirmation.choices.every(choice => isTaskId(choice?.id)
       && typeof choice.label === 'string' && typeof choice.scope === 'string')
     && new Set(confirmation.choices.map(choice => choice.id)).size === confirmation.choices.length;
@@ -108,6 +143,7 @@ function render(snapshot, json, interactionKey) {
   }
   if (exitCode) return { exitCode, stderr: terminalText(snapshot.error?.message ?? 'Research is ' + snapshot.status + '.') };
   if (snapshot.status === 'needs_confirmation') {
+    if (snapshot.confirmation.form) return { exitCode, stdout: 'Clarification pending. Read the form with cue research --task ' + snapshot.id + ' --json' };
     return { exitCode, stdout: 'Research plan for task ' + snapshot.id + '\n' + showChoices(snapshot.confirmation)
       + '\nPaid research starts after approval.' };
   }
@@ -140,7 +176,7 @@ async function confirmResearch(send, approval) {
 }
 
 export async function runResearch(args, {
-  apiKey, loadCredential, authorize, reserveSubmission, choose, chooseSchedule, confirmSchedule, readInput, onProgress, terminalResult,
+  apiKey, loadCredential, authorize, reserveSubmission, choose, clarifyForm, chooseSchedule, confirmSchedule, readInput, onProgress, terminalResult,
   fetch: request = globalThis.fetch, now = Date.now, independentSchedules = true,
   waitMs = 60000, pollIntervalMs = 1000,
 } = {}) {
@@ -149,12 +185,12 @@ export async function runResearch(args, {
     parsed = parseArgs({
       args, allowPositionals: true,
       options: { help: { type: 'boolean', short: 'h' }, json: { type: 'boolean' },
-        'no-wait': { type: 'boolean' }, task: { type: 'string' } },
+        clarify: { type: 'boolean' }, 'no-wait': { type: 'boolean' }, task: { type: 'string' } },
     });
   } catch {
     return failure(args.includes('--json'), 2, 'invalid_arguments', 'Invalid options. Run cue research --help.');
   }
-  const { values: { help, json, 'no-wait': noWait, task }, positionals } = parsed;
+  const { values: { help, clarify, json, 'no-wait': noWait, task }, positionals } = parsed;
   if (help) return { exitCode: 0, stdout: usage };
   const [query] = positionals;
   const responding = json && !task && positionals.length === 0 && typeof readInput === 'function';
@@ -165,6 +201,9 @@ export async function runResearch(args, {
 
   const schedule = !task && query ? researchScheduleIntent(query) : undefined;
   const creation = !schedule && !task && query ? scheduleCreationIntent(query) : undefined;
+  if (clarify && (task || responding || schedule || creation)) {
+    return failure(json, 2, 'invalid_arguments', '--clarify is only for a new, one-time question.');
+  }
   if (creation?.error) return scheduleInputFailure(json, creation.error);
   if (independentSchedules && schedule?.item !== undefined) return scheduleInputFailure(json, 'independent_schedules_only');
   const mutatingSchedule = ['pause', 'resume'].includes(schedule?.action);
@@ -220,31 +259,31 @@ export async function runResearch(args, {
   let reservation;
   if (!task && !response && reserveSubmission) {
     try {
-      reservation = await reserveSubmission({ apiKey: key, query, kind: 'research' });
+      reservation = await reserveSubmission({ apiKey: key, query, kind: 'research', ...(clarify && { clarify }) });
     } catch {
       return failure(json, 1, 'submission_state_unavailable', 'Research stopped before submission because Cue could not save the recovery state.', true);
     }
   }
   const initial = response ? await confirmResearch(send, response) : await send(task ? { task } : {
-    body: { kind: 'research', input: { query } },
+    body: { kind: 'research', input: { query, ...(clarify && { clarify }) } },
     idempotencyKey: reservation?.idempotencyKey ?? randomUUID(),
   });
   if (!initial.snapshot) return requestFailure(json, initial, response?.task ?? task, Boolean(response));
 
   return deliverResearch(initial.snapshot, {
-    request, key, task, json, noWait, choose, reservation, terminalResult, onProgress, waitMs, pollIntervalMs,
+    request, key, task, json, noWait, choose, clarifyForm, reservation, terminalResult, onProgress, waitMs, pollIntervalMs,
   });
 }
 
 export async function deliverResearch(snapshot, {
-  request, key, task, json, noWait, choose, reservation, terminalResult, onProgress, waitMs = 60000, pollIntervalMs = 1000,
+  request, key, task, json, noWait, choose, clarifyForm, reservation, terminalResult, onProgress, waitMs = 60000, pollIntervalMs = 1000,
 }) {
   const routed = snapshot.resolved_kind === 'research';
   const validate = (data, id) => validSnapshot(data, id) && (!routed || data.resolved_kind === 'research');
   const send = options => requestTaskSnapshot(request, key, validate, options);
   const delivered = result => ({ ...result, confirmDelivery: reservation?.confirmDelivery });
-  const interactionKey = task ? undefined : key;
   const deliverSnapshot = () => {
+    const interactionKey = task && !snapshot.confirmation?.form ? undefined : key;
     const result = render(snapshot, json, interactionKey);
     const lookup = sentinelAfterDelivery(snapshot, { enabled: terminalResult && !json, request, key });
     return delivered(lookup ? { ...result, sentinelLink: lookup } : result);
@@ -255,12 +294,14 @@ export async function deliverResearch(snapshot, {
   const prepared = await pollTaskSnapshot(send, snapshot, polling);
   if (!prepared.snapshot) return delivered(requestFailure(json, prepared, snapshot.id));
   snapshot = prepared.snapshot;
-  if (snapshot.status === 'needs_confirmation' && choose && !json && !task) {
-    const choiceId = await choose(snapshot.confirmation);
+  if (snapshot.status === 'needs_confirmation' && !json && !task) {
+    const { form, choices } = snapshot.confirmation;
+    const response = form ? await clarifyForm?.(form) : undefined;
+    const choiceId = form ? (response && choices[0].id) : await choose?.(snapshot.confirmation);
     if (snapshot.confirmation.choices.some(choice => choice.id === choiceId)) {
       const confirmation = await confirmResearch(send, {
         task: snapshot.id,
-        body: { choice_id: choiceId, plan_revision: snapshot.confirmation.plan_revision },
+        body: { choice_id: choiceId, plan_revision: snapshot.confirmation.plan_revision, ...response },
       });
       if (!confirmation.snapshot) return delivered(requestFailure(json, confirmation, snapshot.id, true));
       snapshot = confirmation.snapshot;

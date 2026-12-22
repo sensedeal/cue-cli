@@ -71,23 +71,37 @@ function approvalIsCurrent(deadline, now) {
 export function researchInteraction(snapshot, apiKey) {
   const { plan_revision: revision, choices, expires_at: expiresAt } = snapshot.confirmation;
   const expires = approvalDeadline(expiresAt);
-  const encoded = Buffer.from(JSON.stringify([snapshot.id, revision, choices.map(choice => choice.id), expires])).toString('base64url');
+  const encoded = Buffer.from(JSON.stringify([snapshot.id, revision, choices.map(choice => choice.id), expires,
+    ...(snapshot.confirmation.form ? [snapshot.confirmation.form.fields.map(f => [f.key, f.type])] : [])])).toString('base64url');
   return 'interaction_' + encoded + '.' + sign(apiKey, encoded);
 }
 
 export function researchResponse(input, apiKey, now = Date.now()) {
   if (typeof input !== 'string' || Buffer.byteLength(input) > maxInputBytes) return undefined;
   try {
-    const { action, interaction_id: id, choice_id: choice } = JSON.parse(input);
+    const { action, interaction_id: id, choice_id: choice, answers, disposition } = JSON.parse(input);
     if (action !== 'respond' || !isTaskId(choice) || typeof id !== 'string') return undefined;
     const match = interactionPattern.exec(id);
     if (!match) return undefined;
     const [, encoded, signature] = match;
     if (!timingSafeEqual(Buffer.from(signature), Buffer.from(sign(apiKey, encoded)))) return undefined;
-    const [task, revision, choices, expires] = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+    const [task, revision, choices, expires, fields] = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
     if (!isTaskId(task) || typeof revision !== 'string' || !revision
       || !Array.isArray(choices) || !choices.includes(choice) || !approvalIsCurrent(expires, now)) return undefined;
-    return { task, body: { choice_id: choice, plan_revision: revision } };
+    const body = { choice_id: choice, plan_revision: revision };
+    if (!fields) return answers === undefined && disposition === undefined ? { task, body } : undefined;
+    if (disposition === 'proceed_best_effort' && answers === undefined) return { task, body: { ...body, disposition } };
+    if (disposition !== undefined && disposition !== 'answer') return undefined;
+    if (!answers || typeof answers !== 'object' || Array.isArray(answers) || !Object.keys(answers).length) return undefined;
+    const types = new Map(fields);
+    const filled = value => typeof value === 'string' && value.trim().length > 0;
+    for (const [key, value] of Object.entries(answers)) {
+      if (!types.has(key)) return undefined;
+      if (types.get(key) === 'checkbox') {
+        if (!Array.isArray(value) || !value.length || !value.every(filled) || new Set(value).size !== value.length) return undefined;
+      } else if (!filled(value)) return undefined;
+    }
+    return { task, body: { ...body, disposition: 'answer', answers } };
   } catch {
     return undefined;
   }

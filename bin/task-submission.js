@@ -50,13 +50,13 @@ export async function withSubmissionLock(path, action) {
   }
 }
 
-export async function reserveSubmission({ apiKey, query, kind = 'search', env = process.env }) {
+export async function reserveSubmission({ apiKey, query, kind = 'search', clarify = false, env = process.env }) {
   if (!['search', 'research', 'reader', 'research-schedule', 'auto'].includes(kind)) throw new Error('Invalid submission kind.');
   const directory = join(cueConfigDir(env), 'pending-' + kind);
   await mkdir(directory, { mode: 0o700, recursive: true });
   if (!(await lstat(directory)).isDirectory()) throw new Error('Invalid submission state directory.');
 
-  const fingerprint = createHmac('sha256', apiKey).update(JSON.stringify([apiBase, kind, query])).digest('hex');
+  const fingerprint = createHmac('sha256', apiKey).update(JSON.stringify(clarify ? [apiBase, kind, query, true] : [apiBase, kind, query])).digest('hex');
   const path = join(directory, `${fingerprint}.key`);
   const access = action => withSubmissionLock(path, action);
 

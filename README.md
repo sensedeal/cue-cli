@@ -35,12 +35,12 @@ If `cue --help` lists the plain question form and the service has enabled routin
 cue "What was the latest quarterly revenue for CATL?" --json
 ```
 
-Check `resolved_kind` for `search` or `research`. Review the plan before starting paid research. If the service returns `auto_route_disabled`, choose an explicit command below. The CLI will not resubmit in another mode.
+Check `resolved_kind` for `search` or `research`. Research starts immediately by default and can spend credits. Agents should check spending authorization before submitting a question. If the service returns `auto_route_disabled`, choose an explicit command below. The CLI will not resubmit in another mode.
 
 ### Choose a task
 
 - **Data lookup** · `cue search "Which A-share companies released earnings forecasts in the past week?"` finds relevant data and returns a quick answer.
-- **Deep research** · `cue research "Compare public reports on China's energy storage industry from the past two years"` shows a research plan, then generates a report with sources after confirmation. Paid research requires confirmation.
+- **Deep research** · `cue research "Compare public reports on China's energy storage industry from the past two years"` generates a report with sources. To request clarification first, check `cue research --help` for `--clarify` and add it to the question. This option asks about the research scope and does not authorize spending.
 - **Content parsing** · `cue reader https://cuecue.cn` parses a web page, and `cue reader ./notes.pdf` parses a local file. Installing Cue CLI also installs Omni Reader Bridge for local file parsing.
 
 ## Command help

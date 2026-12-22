@@ -22,7 +22,7 @@ test('automatic lookup submits the original question once, omitting kind', async
   assert.deepEqual(JSON.parse(result.stdout), lookup);
 });
 
-test('automatic research JSON returns the plan and never starts paid research', async () => {
+test('legacy automatic research JSON returns the plan without starting paid research', async () => {
   let calls = 0;
   const result = await runQuestion([query, '--json'], { apiKey, choose: () => assert.fail(),
     fetch: async () => { calls++; return Response.json(plan); } });
@@ -108,6 +108,10 @@ test('lost first reply reuses the saved key without sharing it with explicit sea
   assert.equal(keys[0], keys[1]);
   const explicit = await reserveSubmission({ apiKey, query, env });
   assert.notEqual(keys[0], explicit.idempotencyKey);
+  const clarified = await reserveSubmission({ apiKey, query, kind: 'auto', clarify: true, env });
+  assert.notEqual(keys[0], clarified.idempotencyKey);
+  const replay = await reserveSubmission({ apiKey, query, kind: 'auto', clarify: true, env });
+  assert.equal(replay.idempotencyKey, clarified.idempotencyKey);
   await recovered.confirmDelivery();
 });
 

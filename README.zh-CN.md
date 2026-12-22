@@ -35,12 +35,12 @@ cue --version
 cue "宁德时代最近一期营收和同比增速是多少？" --json
 ```
 
-查看 `resolved_kind`。数据快查返回 `search`。深度调研返回 `research`，请先确认方案。遇到 `auto_route_disabled` 时，请自行选择下面的显式命令。客户端不会替你换模式重新提交。
+查看 `resolved_kind`。数据快查返回 `search`。深度调研返回 `research`。默认直接执行，可能消耗积分。Agent 应在提交问题前确认有权使用积分。遇到 `auto_route_disabled` 时，请自行选择下面的显式命令。客户端不会替你换模式重新提交。
 
 ### 指定任务
 
 - **数据快查** · `cue search "最近一周有哪些 A 股公司发布了业绩预告？"`，直接查询数据和来源，不启动深度调研。
-- **深度调研** · `cue research "比较近两年中国储能行业的公开报告"`，先查看研究计划，确认后生成带来源的报告。付费研究需要确认。
+- **深度调研** · `cue research "比较近两年中国储能行业的公开报告"`，直接生成带来源的报告。希望先澄清调研范围时，检查 `cue research --help` 是否支持 `--clarify`，再将它加到命令末尾。澄清只用于补充需求，不代表付费授权。
 - **内容解析** · `cue reader https://cuecue.cn` 解析网页，`cue reader ./notes.pdf` 解析本地文件。CLI 安装时会一并安装 Omni Reader Bridge，供本地文件解析使用。
 
 ## 命令帮助
