@@ -21,9 +21,9 @@ const runningMessages = { search: 'Searching Cue…', research: 'Research is run
 
 const locale = process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || '';
 const usage = /^zh(?:$|[_.-])/i.test(locale) ? `用法: cue <命令> [选项]
-      cue "<问题>" [--clarify] [--json] [--no-wait]
+      cue "<问题>" [--json] [--no-wait]
 
-直接提问时由 Cue 选择数据快查或深度调研。默认直接执行并可能消耗积分。加 --clarify 可在深度调研前补充需求。
+直接提问时由 Cue 选择数据快查或深度调研。默认直接执行并可能消耗积分。需要先澄清时用 cue research "问题" --clarify。
 
 命令:
   search    数据快查，查询数据和来源。
@@ -35,9 +35,9 @@ const usage = /^zh(?:$|[_.-])/i.test(locale) ? `用法: cue <命令> [选项]
 选项:
   -h, --help     显示帮助。
   -V, --version  显示当前版本。` : `Usage: cue <command> [options]
-       cue "<question>" [--clarify] [--json] [--no-wait]
+       cue "<question>" [--json] [--no-wait]
 
-Cue selects data lookup or deep research. Tasks run immediately and may use credits. Use --clarify to refine research first.
+Cue selects data lookup or deep research. Tasks run immediately and may use credits. Use cue research "<question>" --clarify to refine research first.
 
 Commands:
   research  Research a question and get a cited report.

@@ -18,11 +18,11 @@ export async function runQuestion(args, options = {}) {
   let parsed;
   try {
     parsed = parseArgs({ args, allowPositionals: true,
-      options: { clarify: { type: 'boolean' }, json: { type: 'boolean' }, 'no-wait': { type: 'boolean' } } });
+      options: { json: { type: 'boolean' }, 'no-wait': { type: 'boolean' } } });
   } catch {
     return failure(args.includes('--json'), 2, 'invalid_arguments', 'Check the question and options with cue --help.');
   }
-  const { clarify, json, 'no-wait': noWait } = parsed.values;
+  const { json, 'no-wait': noWait } = parsed.values;
   const [query] = parsed.positionals;
   if (parsed.positionals.length !== 1 || !isQuestion(query) || Buffer.byteLength(query) > 262144) {
     return failure(json, 2, 'invalid_arguments', 'Pass one quoted question.');
@@ -34,12 +34,12 @@ export async function runQuestion(args, options = {}) {
   const request = options.fetch ?? globalThis.fetch;
   let reservation;
   try {
-    reservation = await options.reserveSubmission?.({ apiKey: key, kind: 'auto', query, ...(clarify && { clarify }) });
+    reservation = await options.reserveSubmission?.({ apiKey: key, kind: 'auto', query });
   } catch {
     return failure(json, 1, 'submission_state_unavailable', 'Could not save recovery state.', true);
   }
   const reply = await requestCueJson(request, key, 'tasks', {
-    body: { input: { query, ...(clarify && { clarify }) } }, idempotencyKey: reservation?.idempotencyKey ?? randomUUID(),
+    body: { input: { query } }, idempotencyKey: reservation?.idempotencyKey ?? randomUUID(),
   });
   if (reply.status) {
     if (reply.status === 404 && reply.code === 'auto_route_disabled') {

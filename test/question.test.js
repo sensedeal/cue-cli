@@ -108,10 +108,15 @@ test('lost first reply reuses the saved key without sharing it with explicit sea
   assert.equal(keys[0], keys[1]);
   const explicit = await reserveSubmission({ apiKey, query, env });
   assert.notEqual(keys[0], explicit.idempotencyKey);
-  const clarified = await reserveSubmission({ apiKey, query, kind: 'auto', clarify: true, env });
+  const clarified = await reserveSubmission({ apiKey, query, kind: 'research', clarify: true, env });
   assert.notEqual(keys[0], clarified.idempotencyKey);
-  const replay = await reserveSubmission({ apiKey, query, kind: 'auto', clarify: true, env });
+  const replay = await reserveSubmission({ apiKey, query, kind: 'research', clarify: true, env });
   assert.equal(replay.idempotencyKey, clarified.idempotencyKey);
+  const named = name => reserveSubmission({ apiKey, query, kind: 'research', buddy_name: name, env });
+  const firstBuddy = await named('早报');
+  assert.equal(firstBuddy.idempotencyKey, (await named('早报')).idempotencyKey);
+  assert.notEqual(firstBuddy.idempotencyKey, (await named('周报')).idempotencyKey);
+  assert.notEqual(firstBuddy.idempotencyKey, clarified.idempotencyKey);
   await recovered.confirmDelivery();
 });
 

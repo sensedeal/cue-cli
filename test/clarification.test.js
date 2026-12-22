@@ -20,7 +20,7 @@ const base = { choice_id: 'start', plan_revision: 'rev1' };
 
 for (const run of [runQuestion, runResearch]) {
   test(run.name + ' starts directly by default and separates explicit clarification', async () => {
-    for (const clarify of [false, true]) {
+    for (const clarify of run === runResearch ? [false, true] : [false]) {
       const calls = [];
       let reserved;
       const result = await run([query, '--json', '--no-wait', ...(clarify ? ['--clarify'] : [])], { apiKey,
@@ -33,6 +33,19 @@ for (const run of [runQuestion, runResearch]) {
   });
 }
 
+test('named research sends the exact buddy and rejects incompatible options before submission', async () => {
+  const calls = [];
+  const options = { apiKey, fetch: async (_, r) => { calls.push(JSON.parse(r.body)); return Response.json(running); } };
+  await runResearch([query, '--buddy', '投顾早报', '--no-wait'], options);
+  for (const args of [['--buddy', '  '], ['--buddy', '投顾早报', '--clarify']]) {
+    assert.equal((await runResearch([query, ...args, '--no-wait'], options)).exitCode, 2);
+  }
+  for (const args of [['--clarify'], ['--buddy', '投顾早报']]) {
+    assert.equal((await runQuestion([query, ...args, '--no-wait'], options)).exitCode, 2);
+  }
+  assert.deepEqual(calls, [{ kind: 'research', input: { query, buddy_name: '投顾早报' } }]);
+});
+
 test('interactive clarification picks exact options and never treats blank or cancellation as consent', async () => {
   for (const [inputs, expected] of [
     [['Asia', '3', '2', '1，2'], { ...base, disposition: 'answer', answers }],
@@ -40,7 +53,7 @@ test('interactive clarification picks exact options and never treats blank or ca
     [['', '', ''], null], [['Asia', undefined], null],
   ]) {
     const calls = [];
-    await runQuestion([query, '--clarify'], { apiKey, waitMs: 0, choose: () => assert.fail(),
+    await runResearch([query, '--clarify'], { apiKey, waitMs: 0, choose: () => assert.fail(),
       clarifyForm: data => collectAnswers(data, async () => inputs.shift()),
       fetch: async (url, r) => {
         calls.push([url.pathname, JSON.parse(r.body)]);

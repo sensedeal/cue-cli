@@ -13,7 +13,7 @@ import { runResearchSchedule } from './research-schedules.js';
 import { sentinelAfterDelivery } from './sentinel-handoff.js';
 
 const usage = `Usage:
-  cue research <question> [--clarify] [--no-wait] [--json]
+  cue research <question> [--buddy <name> | --clarify] [--no-wait] [--json]
   cue research --task <ID> [--no-wait] [--json]
   cue research --json [--no-wait] < response.json
 
@@ -21,6 +21,7 @@ Options:
   -h, --help  Show this help.
   --no-wait   Return the current task snapshot immediately.
   --json      Write one JSON object to stdout.
+  --buddy     Use the exact name of a research buddy.
   --clarify   Ask follow-up questions before running one research task.
 
 Research starts immediately and may use credits. --no-wait still submits.
@@ -185,12 +186,12 @@ export async function runResearch(args, {
     parsed = parseArgs({
       args, allowPositionals: true,
       options: { help: { type: 'boolean', short: 'h' }, json: { type: 'boolean' },
-        clarify: { type: 'boolean' }, 'no-wait': { type: 'boolean' }, task: { type: 'string' } },
+        buddy: { type: 'string' }, clarify: { type: 'boolean' }, 'no-wait': { type: 'boolean' }, task: { type: 'string' } },
     });
   } catch {
     return failure(args.includes('--json'), 2, 'invalid_arguments', 'Invalid options. Run cue research --help.');
   }
-  const { values: { help, clarify, json, 'no-wait': noWait, task }, positionals } = parsed;
+  const { values: { help, buddy, clarify, json, 'no-wait': noWait, task }, positionals } = parsed;
   if (help) return { exitCode: 0, stdout: usage };
   const [query] = positionals;
   const responding = json && !task && positionals.length === 0 && typeof readInput === 'function';
@@ -201,9 +202,13 @@ export async function runResearch(args, {
 
   const schedule = !task && query ? researchScheduleIntent(query) : undefined;
   const creation = !schedule && !task && query ? scheduleCreationIntent(query) : undefined;
-  if (clarify && (task || responding || schedule || creation)) {
-    return failure(json, 2, 'invalid_arguments', '--clarify is only for a new, one-time question.');
+  if (buddy !== undefined && (!buddy.trim() || clarify)) {
+    return failure(json, 2, 'invalid_arguments', 'Use an exact buddy name without --clarify.');
   }
+  if ((clarify || buddy !== undefined) && (task || responding || schedule || creation)) {
+    return failure(json, 2, 'invalid_arguments', '--buddy and --clarify are only for new, one-time research.');
+  }
+  const researchOptions = buddy ? { buddy_name: buddy.trim() } : clarify ? { clarify: true } : {};
   if (creation?.error) return scheduleInputFailure(json, creation.error);
   if (independentSchedules && schedule?.item !== undefined) return scheduleInputFailure(json, 'independent_schedules_only');
   const mutatingSchedule = ['pause', 'resume'].includes(schedule?.action);
@@ -259,13 +264,13 @@ export async function runResearch(args, {
   let reservation;
   if (!task && !response && reserveSubmission) {
     try {
-      reservation = await reserveSubmission({ apiKey: key, query, kind: 'research', ...(clarify && { clarify }) });
+      reservation = await reserveSubmission({ apiKey: key, query, kind: 'research', ...researchOptions });
     } catch {
       return failure(json, 1, 'submission_state_unavailable', 'Research stopped before submission because Cue could not save the recovery state.', true);
     }
   }
   const initial = response ? await confirmResearch(send, response) : await send(task ? { task } : {
-    body: { kind: 'research', input: { query, ...(clarify && { clarify }) } },
+    body: { kind: 'research', input: { query, ...researchOptions } },
     idempotencyKey: reservation?.idempotencyKey ?? randomUUID(),
   });
   if (!initial.snapshot) return requestFailure(json, initial, response?.task ?? task, Boolean(response));
