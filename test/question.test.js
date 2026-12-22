@@ -110,3 +110,44 @@ test('lost first reply reuses the saved key without sharing it with explicit sea
   assert.notEqual(keys[0], explicit.idempotencyKey);
   await recovered.confirmDelivery();
 });
+
+test('automatic routing does not submit likely file paths as questions', () => {
+  for (const path of ['~/Downloads/年报.pdf', '财报.xlsx', 'D:\\docs\\年度报告.pdf', 'local folder/data.csv']) {
+    assert.equal(isQuestion(path), false, path);
+  }
+});
+
+test('unverified original charge cannot replace a routed task billing state', async () => {
+  for (const resolved_kind of [undefined, 'research', 'search']) {
+    const methods = [];
+    const result = await runQuestion([query, '--json'], { apiKey, fetch: async (url, r) => {
+      methods.push(r.method);
+      if (url.pathname.endsWith('/billing')) return Response.json({
+        task_id: id, kind: 'search', resolved_kind, billing: { status: 'settled', credits_charged: '1.0000' },
+      });
+      if (url.pathname.endsWith('/balance')) return new Response(null, { status: 503 });
+      return Response.json({ ...lookup, status: 'completed',
+        result: { type: 'answer', outcome: 'answered', answer: 'Example', sources: [] } });
+    } });
+    assert.deepEqual(methods, ['POST', 'GET', 'GET']);
+    const reply = JSON.parse(result.stdout);
+    assert.equal(reply.result.answer, 'Example');
+    assert.deepEqual(reply.billing, resolved_kind === 'search'
+      ? { status: 'settled', credits_charged: '1.0000' } : { status: 'pending' });
+  }
+});
+
+test('automatic research JSON approval stays on the original task and revision', async () => {
+  const first = await runQuestion([query, '--json'], { apiKey, fetch: async () => Response.json(plan) });
+  const { interaction_id } = JSON.parse(first.stdout);
+  const calls = [];
+  const approved = await runResearch(['--json', '--no-wait'], { apiKey,
+    readInput: async () => JSON.stringify({ action: 'respond', choice_id: 'start', interaction_id }),
+    fetch: async (url, r) => {
+      calls.push([url.pathname, r.method, JSON.parse(r.body)]);
+      return Response.json({ ...plan, status: 'running' });
+    },
+  });
+  assert.equal(approved.exitCode, 0, approved.stdout);
+  assert.deepEqual(calls, [['/api/v1/cue/tasks/' + id + '/confirm', 'POST', { choice_id: 'start', plan_revision: 'rev_1' }]]);
+});

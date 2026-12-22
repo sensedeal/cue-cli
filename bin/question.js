@@ -7,8 +7,11 @@ import { deliverSearch, isSnapshot as validSearch } from './search.js';
 
 // Keep unknown switches and bare command typos out of the paid submission path.
 export function isQuestion(value) {
-  return typeof value === 'string' && !/^[-/]|^\.{1,2}\/|^https?:\/\//i.test(value.trim())
-    && /[\p{Script=Han}\s?？]/u.test(value.trim());
+  if (typeof value !== 'string') return false;
+  const text = value.trim();
+  if (/^[-/\\]|^(?:~|\.{1,2})[/\\]|^[a-z]:[/\\]|^[a-z][\w+.-]*:\/\//i.test(text)) return false;
+  if (/\.(?:pdf|docx?|xlsx?|pptx?|csv|md|txt|json|png|jpe?g|webp|mp[34]|wav|zip)$/i.test(text)) return false;
+  return /[\p{Script=Han}\s?？]/u.test(text);
 }
 
 export async function runQuestion(args, options = {}) {
