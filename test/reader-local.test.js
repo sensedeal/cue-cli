@@ -8,7 +8,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 import { runReader } from '../bin/reader.js';
 import { reserveSubmission } from '../bin/task-submission.js';
-import { loadReaderWithLegacyBridge } from '../test-support/legacy-reader-bridge.js';
+import { loadBridgeWithOrdinaryKeySupport, loadReaderWithDeviceOnlyBridge, loadReaderWithLegacyBridge } from '../test-support/legacy-reader-bridge.js';
 
 const apiKey = 'skcue_synthetic_device';
 const uploadRef = 'ur_synthetic_reference';
@@ -73,7 +73,6 @@ test('registers the authorized file using the PDF contract and binds the origina
   let deliveryConfirmed = false;
   const result = await runReader(['alias.txt', '--detail', 'grounded', '--json'], {
     cwd, apiKey,
-    confirmLocalFile: stopped,
     reserveSubmission: async ({ kind }) => {
       assert.equal(kind, 'reader');
       return { idempotencyKey: 'fixture-retry-key', confirmDelivery: () => { deliveryConfirmed = true; } };
@@ -102,6 +101,32 @@ test('registers the authorized file using the PDF contract and binds the origina
   assert.equal(deliveryConfirmed, false);
   await result.confirmDelivery();
   assert.equal(deliveryConfirmed, true);
+});
+
+test('displays the completed local operation charge in the task billing output', async (t) => {
+  const { cwd } = await fixture(t);
+  const options = {
+    cwd, apiKey, fetch: mockControl([]),
+    parseLocalFile: async () => ({ ...parsed, billing: { credits_charged: 0.1234, credits_remaining: 10 } }),
+  };
+  const json = await runReader(['inside.pdf', '--json'], options);
+  assert.deepEqual(JSON.parse(json.stdout), {
+    ...accepted, status: 'completed', result: parsed, billing: { status: 'settled', credits_charged: '0.1234' },
+  });
+  const text = await runReader(['inside.pdf'], options);
+  assert.match(text.stdout, /Credits charged: 0\.1234/);
+  assert.doesNotMatch(text.stdout, /Available credits/);
+});
+
+test('keeps the result usable without projecting invalid local billing facts', async (t) => {
+  const { cwd } = await fixture(t);
+  for (const amount of [-1, Number.NaN, '0.1234', 0.00001]) {
+    const output = await runReader(['inside.pdf', '--json'], {
+      cwd, apiKey, fetch: mockControl([]),
+      parseLocalFile: async () => ({ ...parsed, billing: { credits_charged: amount } }),
+    });
+    assert.deepEqual(JSON.parse(output.stdout), { ...accepted, status: 'completed', result: parsed });
+  }
 });
 
 test('fails closed before authorization with a legacy Bridge without approved digest support', async (t) => {
@@ -137,6 +162,39 @@ test('rejects empty, unsupported, and oversized files before authorization or AP
   }
 });
 
+test('rejects unsupported direct uploads before reading credentials or registering a task', async (t) => {
+  const { cwd, outside } = await fixture(t);
+  for (const ext of ['.tsv', '.JSON', '.rar']) {
+    const candidate = outside + ext;
+    await writeFile(candidate, 'synthetic file');
+    const result = await runReader([candidate, '--json'], {
+      cwd, loadCredential: stopped, authorize: stopped, reserveSubmission: stopped,
+      fetch: stopped, parseLocalFile: stopped,
+    });
+    assert.equal(result.exitCode, 2);
+    const { error } = JSON.parse(result.stdout);
+    assert.equal(error.code, 'invalid_local_file');
+    assert.equal(error.retryable, false);
+    assert.doesNotMatch(error.message, /synthetic report/);
+  }
+});
+
+test('registers image, audio, and video metadata through the same file flow', async (t) => {
+  const { cwd } = await fixture(t);
+  for (const [extension, type] of [['.png', 'image/png'], ['.mp3', 'audio/mpeg'], ['.mp4', 'video/mp4']]) {
+    const name = 'sample' + extension;
+    const contents = 'fixture';
+    await writeFile(join(cwd, name), contents);
+    const facts = { ...pdfFacts, file_extension: extension, content_type: type, content_length: contents.length };
+    const calls = [];
+    const result = await runReader([name, '--json'], {
+      cwd, apiKey, fetch: mockControl(calls, { facts }), parseLocalFile: async () => parsed,
+    });
+    assert.equal(result.exitCode, 0, result.stdout);
+    assert.deepEqual(calls.map(call => call[1]), [uploadPath, taskPath]);
+  }
+});
+
 test('registers the maximum permitted byte length using Bridge metadata', async (t) => {
   const { cwd, path } = await fixture(t);
   await truncate(path, 268435456);
@@ -149,67 +207,57 @@ test('registers the maximum permitted byte length using Bridge metadata', async 
   assert.equal(calls[0][3].content_length, 268435456);
 });
 
-test('rejects replaced files before registration after terminal confirmation or device authorization', async (t) => {
-  const { cwd, path, outside } = await fixture(t);
-  const blocked = await runReader(['outside.pdf'], {
-    cwd, loadCredential: stopped, fetch: stopped, parseLocalFile: stopped,
-    confirmLocalFile: async () => {
-      await unlink(outside);
-      await symlink(path, outside, 'file');
-      return true;
-    },
-  });
-  assert.equal(blocked.exitCode, 2);
-  assert.match(blocked.stderr, /approved file changed/i);
-
-  const changed = await runReader(['inside.pdf', '--json'], {
-    cwd, fetch: stopped, parseLocalFile: stopped,
-    loadCredential: async () => { await writeFile(path, 'synthetic replacement'); return { apiKey }; },
-  });
-  assert.equal(changed.exitCode, 2);
-  assert.equal(JSON.parse(changed.stdout).error.code, 'local_file_changed');
+test('parses the selected file outside the workspace without another prompt', async (t) => {
+  const { cwd, outside } = await fixture(t);
+  for (const args of [[outside], ['../workspace-extra/synthetic report.pdf', '--json'], ['outside.pdf', '--json']]) {
+    const calls = [];
+    const result = await runReader(args, {
+      cwd, apiKey, authorize: stopped, fetch: mockControl(calls),
+      parseLocalFile: async source => {
+        assert.equal(source.path, outside);
+        assert.equal(source.workspace, cwd);
+        assert.equal(Object.hasOwn(source, 'approvedRoot'), false);
+        assert.equal(source.sourceDigest, 'sha256:' + createHash('sha256').update(pdfFixture).digest('hex'));
+        return parsed;
+      },
+    });
+    assert.equal(result.exitCode, 0, result.stderr || result.stdout);
+    assert.deepEqual(calls.map(call => call[1]), [uploadPath, taskPath]);
+    assert.ok(!JSON.stringify(calls).includes('workspace-extra'));
+    assert.ok(!result.stdout.includes(outside));
+    if (args.includes('--json')) assert.equal(JSON.parse(result.stdout).status, 'completed');
+    else assert.match(result.stdout, /Synthetic parsed document/);
+  }
 });
 
-test('rejects a same-size content edit after approval with no registration or parse', async (t) => {
-  const { cwd, outside } = await fixture(t);
-  const result = await runReader(['outside.pdf'], {
+test('stops before registration if a selected symlink is retargeted during login', async (t) => {
+  const { cwd, path } = await fixture(t);
+  const link = join(cwd, 'outside.pdf');
+  const result = await runReader([link, '--json'], {
     cwd, fetch: stopped, parseLocalFile: stopped,
-    confirmLocalFile: async file => {
-      assert.equal(file, outside);
-      return true;
-    },
     loadCredential: async () => {
-      await writeFile(outside, 'X'.repeat(Buffer.byteLength(pdfFixture)));
+      await unlink(link);
+      await symlink(path, link, 'file');
       return { apiKey };
     },
   });
   assert.equal(result.exitCode, 2);
-  assert.match(result.stderr, /approved file changed/i);
+  assert.equal(JSON.parse(result.stdout).error.code, 'local_file_changed');
 });
 
-test('requires terminal confirmation for a symlink into a similarly named sibling directory', async (t) => {
-  const { cwd, outside } = await fixture(t);
-  const common = { cwd, loadCredential: stopped, authorize: stopped, fetch: stopped, parseLocalFile: stopped };
-  const script = await runReader(['outside.pdf', '--json'], { ...common, confirmLocalFile: stopped });
-  assert.equal(script.exitCode, 2);
-  assert.equal(JSON.parse(script.stdout).error.code, 'local_confirmation_required');
-  const denied = await runReader(['outside.pdf'], {
-    ...common, confirmLocalFile: async file => { assert.equal(file, outside); return false; },
-  });
-  assert.equal(denied.exitCode, 2);
-  assert.match(denied.stderr, /permission was declined/i);
-
-  let confirmed = false;
-  const allowed = await runReader(['outside.pdf'], {
-    cwd,
-    confirmLocalFile: async file => { assert.equal(file, outside); confirmed = true; return true; },
-    loadCredential: async () => { assert.ok(confirmed); return { apiKey }; },
-    fetch: mockControl([]),
-    parseLocalFile: async ({ path }) => { assert.equal(path, outside); return parsed; },
-  });
-  assert.equal(allowed.exitCode, 0, allowed.stderr);
-  assert.match(allowed.stdout, /task_local_existing/);
-  assert.match(allowed.stdout, /Synthetic parsed document/);
+test('rejects replacement and same-size edits before registration, inside or outside the workspace', async (t) => {
+  const { cwd, path, outside } = await fixture(t);
+  for (const selected of [path, outside]) {
+    const result = await runReader([selected, '--json'], {
+      cwd, fetch: stopped, parseLocalFile: stopped,
+      loadCredential: async () => {
+        await writeFile(selected, 'X'.repeat(Buffer.byteLength(pdfFixture)));
+        return { apiKey };
+      },
+    });
+    assert.equal(result.exitCode, 2);
+    assert.equal(JSON.parse(result.stdout).error.code, 'local_file_changed');
+  }
 });
 
 test('rejects local no-wait, multiple inputs, missing paths, and directories before authorization', async (t) => {
@@ -229,19 +277,63 @@ test('rejects local no-wait, multiple inputs, missing paths, and directories bef
   }
 });
 
-test('requires a device Key for the local control requests', async (t) => {
+test('passes an authorized ordinary Key unchanged to local registration and a compatible parser', async (t) => {
   const { cwd } = await fixture(t);
-  const options = { cwd, fetch: stopped, parseLocalFile: stopped };
-  const invalid = await runReader(['inside.pdf', '--json'], { ...options, apiKey: 'synthetic-legacy-key' });
-  assert.equal(invalid.exitCode, 3);
-  assert.equal(JSON.parse(invalid.stdout).error.code, 'device_credentials_required');
-  const pending = { exitCode: 0, stdout: '{"status":"authorization_pending"}' };
-  const needsDevice = await runReader(['inside.pdf', '--json'], {
-    ...options,
-    loadCredential: async () => ({ apiKey: 'synthetic-legacy-key', source: 'legacy' }),
-    authorize: async ({ deviceOnly, json }) => { assert.equal(deviceOnly, true); assert.equal(json, true); return { result: pending }; },
+  const ordinaryKey = 'sk-synthetic-ordinary';
+  for (const source of ['legacy', 'explicit']) {
+    const requests = [];
+    const result = await runReader(['inside.pdf', '--json'], {
+      cwd, loadCredential: () => ({ apiKey: ordinaryKey, source }), authorize: stopped,
+      fetch: async (url, init) => {
+        assert.equal(init.headers.authorization === 'Bearer ' + ordinaryKey, true);
+        requests.push([init.method, url.pathname]);
+        return Response.json(url.pathname === uploadPath ? { upload_ref: uploadRef } : accepted);
+      },
+      parseLocalFile: async ({ apiKey: supplied, uploadRef: reference, sourceDigest }) => {
+        assert.equal(supplied === ordinaryKey, true);
+        assert.equal(reference, uploadRef);
+        assert.match(sourceDigest, /^sha256:[a-f0-9]{64}$/);
+        return parsed;
+      },
+    });
+    assert.equal(result.exitCode, 0, result.stdout);
+    assert.deepEqual(requests, [['POST', uploadPath], ['POST', taskPath]]);
+  }
+});
+
+test('accepts a Bridge that explicitly advertises ordinary Key support', async () => {
+  const deviceOnlyBridge = await loadBridgeWithOrdinaryKeySupport(false);
+  const compatibleBridge = await loadBridgeWithOrdinaryKeySupport(true);
+  const ordinaryKey = 'sk-synthetic-ordinary';
+  assert.equal(await deviceOnlyBridge.supportsLocalUploadKey(ordinaryKey), false);
+  assert.equal(await compatibleBridge.supportsLocalUploadKey(ordinaryKey), true);
+  assert.equal(await deviceOnlyBridge.supportsLocalUploadKey(apiKey), true);
+  assert.equal(await compatibleBridge.supportsLocalUploadKey(apiKey), true);
+});
+
+test('fails before a new upload when an older Bridge cannot use an ordinary Key', async (t) => {
+  const { cwd } = await fixture(t);
+  const runWithOlderBridge = await loadReaderWithDeviceOnlyBridge();
+  const result = await runWithOlderBridge(['inside.pdf', '--json'], {
+    cwd,
+    loadCredential: () => ({ apiKey: 'sk-synthetic-ordinary', source: 'explicit' }),
+    authorize: stopped, reserveSubmission: stopped, fetch: stopped,
   });
-  assert.deepEqual(needsDevice, pending);
+  assert.equal(result.exitCode, 1);
+  const { error } = JSON.parse(result.stdout);
+  assert.equal(error.code, 'local_bridge_key_unsupported');
+  assert.match(error.message, /Update Cue CLI to a build with a compatible Reader Bridge/);
+  assert.doesNotMatch(error.message, /cue login|device authorization|CUE_API_KEY/i);
+});
+
+test('never grants a directory to an older Bridge missing single-file support', async (t) => {
+  const { cwd, outside } = await fixture(t);
+  const reader = await loadReaderWithDeviceOnlyBridge();
+  const response = await reader([outside, '--json'], {
+    cwd, apiKey, authorize: stopped, reserveSubmission: stopped, fetch: stopped,
+  });
+  assert.equal(response.exitCode, 1);
+  assert.equal(JSON.parse(response.stdout).error.code, 'local_bridge_file_unsupported');
 });
 
 test('rejects invalid upload references and task snapshots before starting Bridge', async (t) => {

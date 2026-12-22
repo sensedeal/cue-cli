@@ -1,0 +1,66 @@
+name: Cue CLI checks
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    name: CLI core and URL Reader
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20.12.2'
+      - name: Check source and package contents
+        run: |
+          find bin test test-support -name "*.js" -print0 | xargs -0 -n1 node --check
+          npm pack --ignore-scripts --dry-run
+      - name: Run tests independent of the separately distributed file bridge
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/core"
+          cp -R bin test test-support package.json package-lock.json "$RUNNER_TEMP/core/"
+          cd "$RUNNER_TEMP/core"
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const bridge = '@cueai/omni-reader-mcp';
+          const pkg = JSON.parse(fs.readFileSync('package.json'));
+          const lock = JSON.parse(fs.readFileSync('package-lock.json'));
+          delete pkg.dependencies[bridge];
+          delete lock.packages[''].dependencies[bridge];
+          delete lock.packages['node_modules/' + bridge];
+          fs.writeFileSync('package.json', JSON.stringify(pkg));
+          fs.writeFileSync('package-lock.json', JSON.stringify(lock));
+          JS
+          npm ci --ignore-scripts --no-audit --no-fund
+          node --test $(find test -name '*.test.js' ! -name reader-local.test.js ! -name reader-resume.test.js)
+
+  integration:
+    name: Installed package with local file bridge
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20.12.2'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test
+      - name: Install the packed CLI into a clean prefix
+        run: |
+          archive=$(npm pack --silent --ignore-scripts)
+          npm install --global --prefix "$RUNNER_TEMP/cue" --ignore-scripts --no-audit --no-fund "./$archive"
+          "$RUNNER_TEMP/cue/bin/cue" --version
+          "$RUNNER_TEMP/cue/bin/cue" reader --help

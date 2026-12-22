@@ -35,11 +35,8 @@ function formatBalance(data) {
   ].join('\n');
 }
 
-function formatBilling(data, taskId) {
-  if (data?.task_id !== taskId || !['search', 'research', 'reader'].includes(data.kind)) {
-    return undefined;
-  }
-  const { status, credits_charged: charged } = data.billing ?? {};
+function formatBilling(billing) {
+  const { status, credits_charged: charged } = billing ?? {};
   if (status === 'settled' && isCreditAmount(charged)) {
     return `Credits charged: ${charged}`;
   }
@@ -49,6 +46,11 @@ function formatBilling(data, taskId) {
   return undefined;
 }
 
+export function withValidatedBilling(snapshot) {
+  if (snapshot.billing === undefined || formatBilling(snapshot.billing)) return snapshot;
+  return { ...snapshot, billing: { status: 'unavailable' } };
+}
+
 export async function addTaskCredits(snapshot, request, apiKey) {
   const creditOptions = { fetch: request, apiKey };
   const [billing, balance] = await Promise.all([
@@ -56,11 +58,12 @@ export async function addTaskCredits(snapshot, request, apiKey) {
       : runCredit(['usage', '--task', snapshot.id, '--json'], creditOptions),
     runCredit(['--json'], creditOptions),
   ]);
-  return {
+  const usage = billing?.exitCode === 0 ? JSON.parse(billing.stdout) : undefined;
+  return withValidatedBilling({
     ...snapshot,
-    billing: billing?.exitCode === 0 ? JSON.parse(billing.stdout).billing : snapshot.billing ?? { status: 'unavailable' },
+    billing: usage && usage.kind === snapshot.kind ? usage.billing : snapshot.billing ?? { status: 'unavailable' },
     balance: balance.exitCode === 0 ? { ...JSON.parse(balance.stdout), status: 'available' } : { status: 'unavailable' },
-  };
+  });
 }
 
 export async function runCredit(args, { apiKey, loadCredential, fetch: request = globalThis.fetch } = {}) {
@@ -114,7 +117,8 @@ export async function runCredit(args, { apiKey, loadCredential, fetch: request =
     }
 
     const data = await response.json().catch(() => undefined);
-    const display = balance ? formatBalance(data) : formatBilling(data, task);
+    const matchesTask = data?.task_id === task && ['search', 'research', 'reader'].includes(data?.kind);
+    const display = balance ? formatBalance(data) : matchesTask ? formatBilling(data.billing) : undefined;
     if (display === undefined) {
       return failure(json, 1, 'invalid_response', 'Cue returned an invalid credit response.');
     }

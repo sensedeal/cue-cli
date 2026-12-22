@@ -4,8 +4,7 @@ import { parseArgs } from 'node:util';
 
 import { apiBase, failure, isTaskId, taskProgressReporter } from './api.js';
 import { taskCredential } from './credentials.js';
-import { addTaskCredits } from './credit.js';
-import { sentinelAfterDelivery } from './sentinel-handoff.js';
+import { addTaskCredits, withValidatedBilling } from './credit.js';
 
 const usage = `Usage:
   cue search <question> [--no-wait] [--json]
@@ -96,6 +95,7 @@ async function requestTask(request, apiKey, { task, query, idempotencyKey, timeo
 }
 
 function showSnapshot(snapshot, json) {
+  snapshot = withValidatedBilling(snapshot);
   const exitCode = snapshot.status === 'failed' ? 1 : 0;
   if (json) return { exitCode, stdout: JSON.stringify(snapshot) };
   if (exitCode) return { exitCode, stderr: snapshot.error.message };
@@ -115,7 +115,7 @@ function showSnapshot(snapshot, json) {
 }
 
 export async function runSearch(args, {
-  apiKey, loadCredential, authorize, reserveSubmission, onProgress, terminalResult, fetch: request = globalThis.fetch,
+  apiKey, loadCredential, authorize, reserveSubmission, onProgress, fetch: request = globalThis.fetch,
   waitMs = 60000, pollIntervalMs = 1000,
 } = {}) {
   let parsed;
@@ -163,13 +163,9 @@ export async function runSearch(args, {
   }
   if (!submitted.snapshot) return failure(json, submitted.exitCode, submitted.code, submitted.message, submitted.retryable);
   let { snapshot } = submitted;
-  const delivered = () => {
-    const lookup = sentinelAfterDelivery(snapshot, { enabled: terminalResult && !json, request, key });
-    return {
-      ...showSnapshot(snapshot, json), confirmDelivery: reservation?.confirmDelivery,
-      ...(lookup && { sentinelLink: lookup }),
-    };
-  };
+  const delivered = () => ({
+    ...showSnapshot(snapshot, json), confirmDelivery: reservation?.confirmDelivery,
+  });
   if (noWait) return delivered();
 
   const reportProgress = taskProgressReporter(json ? undefined : onProgress);

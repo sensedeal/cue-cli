@@ -74,13 +74,6 @@ async function confirmScheduleCreation(draft) {
   }
 }
 
-async function confirmLocalFile(path) {
-  const display = JSON.stringify(path).replace(/[\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g,
-    character => '\\u' + character.charCodeAt(0).toString(16).padStart(4, '0'));
-  const answer = await askTerminal('Allow Cue Reader to parse this file? [y/N] ', `File outside the current workspace: ${display}`);
-  return /^y(?:es)?$/i.test(answer);
-}
-
 if (args.length === 0 || (args.length === 1 && ['-h', '--help'].includes(args[0]))) {
   console.log(usage);
 } else if (args.length === 1 && ['-V', '--version'].includes(args[0])) {
@@ -106,7 +99,6 @@ if (args.length === 0 || (args.length === 1 && ['-h', '--help'].includes(args[0]
     choose: process.stdin.isTTY && process.stdout.isTTY ? chooseResearchPlan : undefined,
     chooseSchedule: process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY ? chooseResearchSchedule : undefined,
     confirmSchedule: process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY ? confirmScheduleCreation : undefined,
-    confirmLocalFile: process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY ? confirmLocalFile : undefined,
     terminalResult: process.stdout.isTTY && process.stderr.isTTY,
     readInput: process.stdin.isTTY ? undefined : () => readResearchInput(process.stdin),
     onPending,

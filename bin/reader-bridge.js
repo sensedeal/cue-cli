@@ -1,17 +1,21 @@
 import { createHash } from 'node:crypto';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { getDefaultEnvironment, StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
+import { isDeviceKey } from './credentials.js';
 import { sameLocalSource } from './reader-local.js';
 import { isReaderOperationId } from './reader-recovery.js';
 
 const maxResultBytes = 64 * 1024 * 1024;
+const initialStatusIntervalMs = 1000;
+const maxStatusIntervalMs = 4000;
+const journalLockRetryMs = 250;
 const sourceChangedErrors = ['SOURCE_CHANGED_DURING_SUBMISSION', 'FILE_CHANGED_DURING_OPEN', 'FILE_NOT_FOUND'];
 
 async function readArtifact(call, resultId, expectedBytes, cursor, part) {
@@ -20,20 +24,24 @@ async function readArtifact(call, resultId, expectedBytes, cursor, part) {
     throw new Error('Invalid Bridge result reference.');
   }
   const chunks = [];
+  const seen = new Set();
   let bytes = 0;
   do {
+    seen.add(cursor);
     const page = await call('read_result', { result_id: resultId, cursor });
+    checkFailure(page);
     const chunk = page.result;
     if (page.status !== 'completed' || chunk?.result_id !== resultId || chunk.part !== part
       || chunk.result_bytes !== expectedBytes || typeof chunk.text !== 'string'
-      || (part && chunk.offset !== bytes)) {
+      || ((part || chunk.offset !== undefined) && chunk.offset !== bytes)
+      || (chunk.decoded_bytes !== undefined && chunk.decoded_bytes !== Buffer.byteLength(chunk.text))) {
       throw new Error('Invalid Bridge result chunk.');
     }
     chunks.push(chunk.text);
     bytes += Buffer.byteLength(chunk.text);
     const next = chunk.next_cursor;
     if (bytes > expectedBytes || (next !== undefined
-      && (typeof next !== 'string' || !next || next === cursor || !chunk.text))) {
+      && (typeof next !== 'string' || !next || seen.has(next) || !chunk.text))) {
       throw new Error('Invalid Bridge result cursor.');
     }
     cursor = next;
@@ -82,6 +90,21 @@ function boundArgs(uploadRef, sourceFingerprint, sourceDigest) {
   return [...scopedArgs(uploadRef), '--source-fingerprint', sourceFingerprint, '--source-digest', sourceDigest];
 }
 
+export async function supportsLocalUploadKey(apiKey) {
+  if (isDeviceKey(apiKey)) return true;
+  try {
+    const { CUE_LOCAL_API_KEY_SUPPORTED } = await import('@cueai/omni-reader-mcp/dist/cue-reader-control.js');
+    return CUE_LOCAL_API_KEY_SUPPORTED === true;
+  } catch {
+    return false;
+  }
+}
+
+export async function supportsExactFile() {
+  const security = await import('@cueai/omni-reader-mcp/dist/path-security.js');
+  return security.CUE_LOCAL_EXACT_FILE_SUPPORTED === true;
+}
+
 export async function requireFileIdentitySupport() {
   const { parseCliArguments } = await import('@cueai/omni-reader-mcp/dist/cli/arguments.js');
   const probeRef = 'ur_cli_capability_probe';
@@ -110,6 +133,48 @@ async function requireScopedBridge() {
   throw discoveryUnsupported();
 }
 
+export async function requestWithSignal(signal, request) {
+  signal.throwIfAborted();
+  // The SDK keeps abort listeners on its request signal after the request settles.
+  const controller = new AbortController();
+  const abort = () => controller.abort(signal.reason);
+  signal.addEventListener('abort', abort, { once: true });
+  try {
+    return await request(controller.signal);
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
+}
+
+export function operationStatusReader(call, signal) {
+  let nextRequestAt = 0;
+  let intervalMs = initialStatusIntervalMs;
+  return async operationId => {
+    const args = operationId === null ? { wait_ms: 10000 } : { operation_id: operationId, wait_ms: 10000 };
+    while (true) {
+      const waitMs = Math.ceil(nextRequestAt - performance.now());
+      if (waitMs > 0) await delay(waitMs, undefined, { signal });
+      signal.throwIfAborted();
+      const startedAt = performance.now();
+      const outcome = await call('get_parse_status', args);
+      if (outcome.status === 'failed' && outcome.error?.code === 'JOURNAL_LOCK_TIMEOUT' && outcome.error.retryable) {
+        // A killed Bridge can leave its own journal lock. Let the Bridge reclaim it.
+        nextRequestAt = performance.now() + journalLockRetryMs;
+        intervalMs = initialStatusIntervalMs;
+        continue;
+      }
+      if (outcome.status === 'processing') {
+        // Count time spent in Bridge's long poll toward the interval before the next request.
+        nextRequestAt = startedAt + intervalMs;
+        intervalMs = performance.now() < nextRequestAt
+          ? Math.min(intervalMs * 2, maxStatusIntervalMs)
+          : initialStatusIntervalMs;
+      }
+      return outcome;
+    }
+  };
+}
+
 async function withBridge({ args, cwd, env, waitMs, discoverOperation }, action) {
   const entry = fileURLToPath(new URL('./dist/index.js', import.meta.resolve('@cueai/omni-reader-mcp/package.json')));
   const transport = new StdioClientTransport({
@@ -119,59 +184,73 @@ async function withBridge({ args, cwd, env, waitMs, discoverOperation }, action)
   const client = new Client({ name: 'cue-cli', version: '1.0.0' });
   const signal = AbortSignal.timeout(waitMs);
   const call = async (name, args) => {
-    signal.throwIfAborted();
-    const response = await client.callTool({ name, arguments: args }, undefined, { signal });
+    const response = await requestWithSignal(signal, requestSignal =>
+      client.callTool({ name, arguments: args }, undefined, { signal: requestSignal }));
     if (!response.structuredContent || (response.isError && response.structuredContent.status !== 'failed')) {
       throw new Error('Bridge tool failed.');
     }
     return response.structuredContent;
   };
   try {
-    await client.connect(transport, { signal, timeout: 5000 });
+    await requestWithSignal(signal, requestSignal => client.connect(transport, { signal: requestSignal, timeout: 5000 }));
     if (discoverOperation) {
-      const { tools } = await client.listTools(undefined, { signal });
+      const { tools } = await requestWithSignal(signal, requestSignal => client.listTools(undefined, { signal: requestSignal }));
       const schema = tools.find(tool => tool.name === 'get_parse_status')?.inputSchema;
       if (!schema?.properties?.operation_id || schema.required?.includes('operation_id')) throw discoveryUnsupported();
     }
-    return await action(call);
+    return await action(call, operationStatusReader(call, signal));
   } finally {
     await client.close();
   }
 }
 
-async function readOperationStatus(call, operationId) {
-  const args = operationId === null ? { wait_ms: 10000 } : { operation_id: operationId, wait_ms: 10000 };
-  while (true) {
-    const outcome = await call('get_parse_status', args);
-    if (outcome.status !== 'failed' || outcome.error?.code !== 'JOURNAL_LOCK_TIMEOUT' || !outcome.error.retryable) {
-      return outcome;
-    }
-    // A killed Bridge can leave its own journal lock. Let the Bridge reclaim it.
-    await delay(250);
+function checkFailure(outcome) {
+  if (outcome.status !== 'failed') return;
+  const code = outcome.error?.code;
+  if (code === 'UNSUPPORTED_DETAIL' || code === 'DETAIL_CAPABILITIES_UNAVAILABLE') {
+    throw Object.assign(new Error('Reader detail unavailable.'), { code: 'local_detail_unavailable' });
+  }
+  if (outcome.error?.retryable === false) {
+    throw Object.assign(new Error('Bridge cannot retry this request.'), { code: 'local_bridge_failed' });
   }
 }
 
-async function deliverOperation(call, outcome, operationId, detail) {
+export async function deliverOperation(call, readStatus, outcome, operationId, detail) {
   while (true) {
+    if (outcome.operation_id === undefined || outcome.operation_id === operationId) checkFailure(outcome);
     if (outcome.operation_id !== operationId) throw new Error('Bridge returned a different operation.');
     if (outcome.status !== 'processing') break;
-    outcome = await readOperationStatus(call, operationId);
+    outcome = await readStatus(operationId);
   }
   if (outcome.status === 'expired' || outcome.status === 'canceled') {
-    throw Object.assign(new Error('The original Bridge operation ended.'), { code: 'local_operation_' + outcome.status });
+    throw Object.assign(new Error('The original Bridge operation ended.'), {
+      code: 'local_operation_' + outcome.status, billing: outcome.billing,
+    });
   }
   if (outcome.status !== 'completed' && outcome.status !== 'cleanup_pending') {
     throw new Error('Bridge did not complete the parse.');
   }
-  const result = await readerResult(call, outcome.result, detail);
-  return outcome.status === 'cleanup_pending' ? { ...result, delivery_status: 'cleanup_pending' } : result;
+  let result;
+  try {
+    result = await readerResult(call, outcome.result, detail);
+  } catch (error) {
+    // A result read may fail after Bridge has already returned the original charge.
+    if (error?.code !== 'local_bridge_failed') throw error;
+    throw Object.assign(new Error('Bridge could not deliver the original result.'), {
+      code: error.code,
+      billing: outcome.billing, cause: error,
+    });
+  }
+  return {
+    ...result,
+    ...(outcome.billing === undefined ? {} : { billing: outcome.billing }),
+    ...(outcome.status === 'cleanup_pending' ? { delivery_status: 'cleanup_pending' } : {}),
+  };
 }
 
 export async function parseLocalFile(source) {
-  const { path, workspace, approvedRoot, metadata, sourceFingerprint, sourceDigest, uploadRef, detail, apiKey, waitMs, onOperation } = source;
+  const { path, workspace: cwd, metadata, sourceFingerprint, sourceDigest, uploadRef, detail, apiKey, waitMs, onOperation } = source;
   const args = boundArgs(uploadRef, sourceFingerprint, sourceDigest);
-  const useApprovedRootAsCwd = approvedRoot?.includes(delimiter);
-  const cwd = useApprovedRootAsCwd ? approvedRoot : workspace;
   const { preparePrivateArtifactRoot, selectArtifactRoot } = await import('@cueai/omni-reader-mcp/dist/artifact-store.js');
   const selection = await selectArtifactRoot({ ...artifactOptions(), projectDirectory: cwd });
   const canonicalRoot = await preparePrivateArtifactRoot(selection.rootDirectory, cwd);
@@ -183,9 +262,8 @@ export async function parseLocalFile(source) {
     }
   };
   await saveOperation(null);
-  const env = { CUE_API_KEY: apiKey, OMNI_CACHE_DIR: canonicalRoot };
-  if (approvedRoot && !useApprovedRootAsCwd) env.OMNI_ALLOWED_ROOTS = approvedRoot;
-  return withBridge({ args, cwd, env, waitMs }, async (call) => {
+  const env = { CUE_API_KEY: apiKey, OMNI_CACHE_DIR: canonicalRoot, CUE_LOCAL_SOURCE_PATH: path };
+  return withBridge({ args, cwd, env, waitMs }, async (call, readStatus) => {
     if (!(await sameLocalSource(source))) {
       throw Object.assign(new Error('The approved file changed.'), { code: 'local_file_changed' });
     }
@@ -193,10 +271,11 @@ export async function parseLocalFile(source) {
     if (outcome.status === 'failed' && sourceChangedErrors.includes(outcome.error?.code)) {
       throw Object.assign(new Error('The approved file changed.'), { code: 'local_file_changed' });
     }
+    checkFailure(outcome);
     const operationId = outcome.operation_id;
     if (!isReaderOperationId(operationId)) throw new Error('Bridge did not identify the original operation.');
     await saveOperation(operationId);
-    return deliverOperation(call, outcome, operationId, detail);
+    return deliverOperation(call, readStatus, outcome, operationId, detail);
   });
 }
 
@@ -221,16 +300,17 @@ export async function resumeLocalOperation(binding) {
   const cwd = await mkdtemp(join(tempInsideCache ? dirname(canonicalRoot) : temporaryRoot, 'cue-reader-resume-'));
   try {
     const env = { OMNI_CACHE_DIR: canonicalRoot };
-    return await withBridge({ args: scopedArgs(uploadRef), cwd, env, waitMs, discoverOperation }, async (call) => {
-      const outcome = await readOperationStatus(call, operationId);
-      if (!discoverOperation) return deliverOperation(call, outcome, operationId, detail);
+    return await withBridge({ args: scopedArgs(uploadRef), cwd, env, waitMs, discoverOperation }, async (call, readStatus) => {
+      const outcome = await readStatus(operationId);
+      if (!discoverOperation) return deliverOperation(call, readStatus, outcome, operationId, detail);
       if (outcome.status === 'failed' && outcome.error?.code === 'OPERATION_NOT_CONFIRMED') {
         throw Object.assign(new Error('The original Bridge operation is not confirmed.'), { code: 'local_operation_not_confirmed' });
       }
+      checkFailure(outcome);
       const discovered = outcome.operation_id;
       if (!isReaderOperationId(discovered)) throw new Error('Bridge did not identify the original operation.');
       await onDiscoveredOperation(discovered);
-      return deliverOperation(call, outcome, discovered, detail);
+      return deliverOperation(call, readStatus, outcome, discovered, detail);
     });
   } finally {
     await rm(cwd, { recursive: true, force: true });

@@ -17,6 +17,7 @@ const preview = {
     choices: [{ id: 'direct', label: 'Direct research', scope: 'Compare both observatories' }],
   },
 };
+
 const completed = {
   id: preview.id,
   kind: 'research',
@@ -30,6 +31,16 @@ const completed = {
     },
   },
 };
+
+test('does not print a charge from an invalid Research settlement', async () => {
+  const result = await runResearch(['--task', completed.id, '--no-wait'], {
+    apiKey,
+    fetch: async () => Response.json({ ...completed, billing: { status: 'settled' } }),
+  });
+  assert.equal(result.exitCode, 0);
+  assert.match(result.stdout, /Credits: unavailable/);
+  assert.doesNotMatch(result.stdout, /Credits charged:/);
+});
 
 test('shows offline Research Usage through the entrypoint', () => {
   const entrypoint = fileURLToPath(new URL('../bin/cue.js', import.meta.url));

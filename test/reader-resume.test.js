@@ -82,16 +82,38 @@ test('records the operation before continuing the foreground parse and resumes a
       assert.equal(path, undefined);
       assert.equal(sourceFingerprint, undefined);
       assert.equal(sourceDigest, undefined);
-      return result;
+      return { ...result, billing: { credits_charged: 0, credits_remaining: 10 } };
     },
   });
   const first = await resume();
   const second = await resume();
   assert.equal(first.exitCode, 0, first.stdout);
-  assert.deepEqual(JSON.parse(first.stdout), { ...accepted, status: 'completed', result });
+  assert.deepEqual(JSON.parse(first.stdout), {
+    ...accepted, status: 'completed', result, billing: { status: 'settled', credits_charged: '0.0000' },
+  });
   assert.deepEqual(second, first);
   assert.deepEqual(events, ['authorized task query', 'original Bridge operation', 'authorized task query', 'original Bridge operation']);
   assert.deepEqual(calls, Array(2).fill(['GET', '/api/v1/cue/tasks/' + accepted.id, 'Bearer ' + owner]));
+});
+
+test('resumes the accepted long operation for an ordinary Key without another submission', async (t) => {
+  const { options } = await fixture(t);
+  const apiKey = 'sk-synthetic-long-operation';
+  const ordinary = { ...options, apiKey };
+  const interrupted = await interrupt(ordinary);
+  assert.equal(JSON.parse(interrupted.stdout).id, accepted.id);
+  const calls = [];
+  const output = await runReader(['--task', accepted.id, '--json'], {
+    ...ordinary, fetch: mockFetch(calls), parseLocalFile: stopped,
+    resumeLocalOperation: async binding => {
+      assert.equal(binding.operationId, operation.operationId);
+      assert.equal(binding.uploadRef, uploadRef);
+      assert.equal(binding.apiKey, undefined);
+      return result;
+    },
+  });
+  assert.equal(output.exitCode, 0, output.stdout);
+  assert.deepEqual(calls, [['GET', '/api/v1/cue/tasks/' + accepted.id, 'Bearer ' + apiKey]]);
 });
 
 test('keeps Bridge recovery gated by exact task ownership, original credential, and local profile', async (t) => {
@@ -401,4 +423,51 @@ test('JSON local Reader output remains exact on success and interruption even wi
     message: 'Reader task ' + accepted.id + ' was accepted. The local Bridge did not deliver a result. Run cue reader --task ' + accepted.id + ' to resume.',
     retryable: true,
   } }));
+});
+
+for (const status of ['expired', 'canceled']) {
+  test('keeps the original receipt and stops on ' + status + ' during parse and recovery', async t => {
+    const { options } = await fixture(t);
+    const calls = [];
+    const stop = async () => {
+      throw Object.assign(new Error('private Bridge message'), {
+        code: 'local_operation_' + status, billing: { credits_charged: 0 },
+      });
+    };
+    const local = {
+      ...options, fetch: mockFetch(calls),
+      parseLocalFile: async ({ onOperation }) => { await onOperation(operation); return stop(); },
+      resumeLocalOperation: stop,
+    };
+    for (const args of [['./resume.pdf'], ['--task', accepted.id]]) {
+      const response = await runReader([...args, '--json'], local);
+      const body = JSON.parse(response.stdout);
+      assert.equal(response.exitCode, 1);
+      assert.equal(body.id, accepted.id);
+      assert.equal(body.status, status);
+      assert.equal(body.error.code, 'local_operation_' + status);
+      assert.equal(body.error.retryable, false);
+      assert.equal(body.billing.credits_charged, '0.0000');
+      assert.doesNotMatch(body.error.message, /private Bridge|retry|resume\.|Repeat the same/);
+    }
+    assert.deepEqual(calls.map(([method]) => method), ['POST', 'POST', 'GET']);
+  });
+}
+
+test('a local detail refusal keeps the server state without advising a second upload', async t => {
+  const { options } = await fixture(t);
+  const calls = [];
+  const response = await runReader(['./resume.pdf', '--detail', 'layout', '--json'], {
+    ...options, fetch: mockFetch(calls),
+    parseLocalFile: async () => { throw Object.assign(new Error('private'), { code: 'local_detail_unavailable' }); },
+  });
+  const body = JSON.parse(response.stdout);
+  assert.equal(response.exitCode, 1);
+  assert.equal(body.status, accepted.status);
+  assert.equal(body.id, accepted.id);
+  assert.equal(body.error.code, 'local_detail_unavailable');
+  assert.equal(body.error.retryable, false);
+  assert.equal(body.billing, undefined);
+  assert.doesNotMatch(body.error.message, /retry|private|Repeat/);
+  assert.equal(calls.length, 2);
 });

@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { runCredit } from '../bin/credit.js';
+import { addTaskCredits, runCredit } from '../bin/credit.js';
 
 const apiKey = 'synthetic-test-credential';
 const balance = {
@@ -100,4 +100,31 @@ test('rejects a success response containing a fabricated pending charge', async 
 
   assert.equal(result.exitCode, 1);
   assert.equal(JSON.parse(result.stdout).error.code, 'invalid_response');
+});
+
+test('keeps the original Research report when a billing response belongs to another task kind', async () => {
+  const snapshot = { id: 'task_example', kind: 'research', result: { report: 'Original' } };
+  const result = await addTaskCredits(snapshot, async url => Response.json(
+    url.pathname.endsWith('/billing')
+      ? { task_id: snapshot.id, kind: 'reader', billing: { status: 'settled', credits_charged: '3' } }
+      : balance,
+  ), apiKey);
+  assert.deepEqual(result.result, snapshot.result);
+  assert.deepEqual(result.billing, { status: 'unavailable' });
+  assert.equal(result.balance.balance, balance.balance);
+});
+
+test('Research usage omits amounts while unresolved and rejects even a zero charge', async () => {
+  for (const status of ['pending', 'unavailable']) {
+    for (const charged of [undefined, '0.0000', '5.0000']) {
+      const billing = charged === undefined ? { status } : { status, credits_charged: charged };
+      const result = await runCredit(['usage', '--task', 'task_example', '--json'], {
+        apiKey,
+        fetch: async () => Response.json({ task_id: 'task_example', kind: 'research', billing }),
+      });
+      const output = JSON.parse(result.stdout);
+      if (charged === undefined) assert.deepEqual(output.billing, { status });
+      else assert.equal(output.error.code, 'invalid_response');
+    }
+  }
 });
