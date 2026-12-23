@@ -6,12 +6,14 @@ Use [Cue](https://cuecue.cn) in your terminal to search for data, generate resea
 
 ## Install or upgrade
 
-Requires Node.js 20.12 or later. Use the same command for a first-time global install or an upgrade from an earlier release.
+Requires Node.js 20.12 or later. Install or upgrade to the newest published 2.x release.
 
 ```sh
-npm install --global @cueai/cue-cli@latest
+npm install --global @cueai/cue-cli@2
 cue --version
 ```
+
+Use `@2` while the npm `latest` tag still points to 1.x. Once `npm view @cueai/cue-cli@latest version` returns a 2.x version, you can also use `npm install --global @cueai/cue-cli@latest`. If an app manages its own connector, update it through that app.
 
 If `cue --help` lists `update`, interactive commands check for a newer stable release once a day and ask before updating the global npm installation. Press Enter to skip. Use `cue update` to check now. `cue update --json` reads the daily check without installing. Regular JSON commands never prompt for updates.
 
