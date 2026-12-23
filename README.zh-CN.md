@@ -6,10 +6,10 @@
 
 ## 安装与升级
 
-需要 Node.js 20.12 或更高版本。用同一条命令全局安装或覆盖升级 1.1.0：
+需要 Node.js 20.12 或更高版本。用同一条命令全局安装或升级现有版本。
 
 ```sh
-npm install --global @cueai/cue-cli@2.0.0
+npm install --global @cueai/cue-cli@latest
 cue --version
 ```
 

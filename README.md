@@ -6,10 +6,10 @@ Use [Cue](https://cuecue.cn) in your terminal to search for data, generate resea
 
 ## Install or upgrade
 
-Requires Node.js 20.12 or later. Use the same command for a first-time global install or an upgrade from 1.1.0:
+Requires Node.js 20.12 or later. Use the same command for a first-time global install or an upgrade from an earlier release.
 
 ```sh
-npm install --global @cueai/cue-cli@2.0.0
+npm install --global @cueai/cue-cli@latest
 cue --version
 ```
 
