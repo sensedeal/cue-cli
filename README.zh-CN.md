@@ -6,12 +6,14 @@
 
 ## 安装与升级
 
-需要 Node.js 20.12 或更高版本。用同一条命令全局安装或覆盖升级 1.1.0：
+需要 Node.js 20.12 或更高版本。以下命令可安装或升级到已发布的最新 2.x 版本。
 
 ```sh
-npm install --global @cueai/cue-cli@2.0.0
+npm install --global @cueai/cue-cli@2
 cue --version
 ```
+
+当 npm 的 `latest` 仍指向 1.x 时，请使用上面的 `@2`。等 `npm view @cueai/cue-cli@latest version` 返回 2.x 后，也可运行 `npm install --global @cueai/cue-cli@latest`。应用内置的连接器请通过对应应用更新。
 
 如果 `cue --help` 列出了 `update`，交互式命令每天检查一次稳定版。发现新版时，会在返回结果后询问是否更新全局 npm 安装，直接回车即可跳过。用 `cue update` 立即检查，`cue update --json` 只查询每日检查结果，不安装。普通 JSON 命令不会弹出更新提示。
 

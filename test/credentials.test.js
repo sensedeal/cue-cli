@@ -46,6 +46,21 @@ test('reuses a same-environment 1.1.0 Key without changing either legacy file', 
   assert.equal(readFileSync(oauth, 'utf8'), oldCredentials);
 });
 
+test('accepts the legacy production /api base without rewriting the saved profile', t => {
+  const home = fixture(t);
+  const path = join(home, 'config.json');
+  for (const base of ['https://cuecue.cn/api', 'https://cuecue.cn/api/']) {
+    const raw = JSON.stringify({ api_key: longTermKey, base });
+    writeFileSync(path, raw, { mode: 0o600 });
+    assert.equal(credit(home, longTermKey).status, 0);
+    assert.equal(readFileSync(path, 'utf8'), raw);
+  }
+  for (const base of ['https://dgts.cuecue.cn/api', 'http://cuecue.cn/api', 'https://cuecue.cn/api/other']) {
+    writeFileSync(path, JSON.stringify({ api_key: longTermKey, base }), { mode: 0o600 });
+    assert.equal(credit(home, undefined).status, 3);
+  }
+});
+
 test('preserves the precedence of a supplied API Key', (t) => {
   const home = fixture(t);
   const explicitKey = 'sk-synthetic-explicit-key';
