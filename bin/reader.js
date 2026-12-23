@@ -53,6 +53,7 @@ function validSnapshot(snapshot, task, expectedDetail) {
   if (snapshot.status === 'completed') {
     const { detail, media_type: mediaType, text, artifact, grounding, availability } = snapshot.result ?? {};
     if (availability === 'expired') return true;
+    if (availability === 'local') return Boolean(task) && !expectedDetail && Object.keys(snapshot.result).length === 1;
     if (expectedDetail && detail !== expectedDetail) return false;
     const hasText = typeof text === 'string';
     if (mediaType === bundleType) {
@@ -104,6 +105,11 @@ function render(snapshot, json) {
       + '. Resume with cue reader --task ' + snapshot.id };
   }
   const { text, artifact, availability } = snapshot.result;
+  if (availability === 'local') {
+    const lines = [`Reader task ${snapshot.id} completed. Run cue reader --task ${snapshot.id} on the original device to retrieve the result.`];
+    appendCredits(lines, snapshot);
+    return { exitCode, stdout: lines.join('\n') };
+  }
   const body = snapshot.result.media_type === bundleType ? bundleBody(snapshot.result) : text;
   const lines = [availability === 'expired' ? 'The parsed result delivery window has expired.' : body ?? 'Parsed result: ' + artifact.url];
   appendCredits(lines, snapshot);
@@ -239,7 +245,8 @@ export async function runReader(args, {
   const delivered = result => ({ ...result, confirmDelivery: reservation?.confirmDelivery });
   if (noWait) return delivered(render(accepted.snapshot, json));
   const { snapshot: initialSnapshot } = accepted;
-  if (task && activeStatuses.includes(initialSnapshot.status)) {
+  const localComplete = initialSnapshot.status === 'completed' && initialSnapshot.result?.availability === 'local';
+  if (task && (activeStatuses.includes(initialSnapshot.status) || localComplete)) {
     const binding = await findReaderOperation(key, task, env);
     if (binding) {
       try {
@@ -259,6 +266,7 @@ export async function runReader(args, {
         return localFailure(initialSnapshot, json, 'local_resume_unavailable', 'The original Bridge operation could not deliver a result.');
       }
     }
+    if (localComplete) return render(initialSnapshot, json);
   }
   if (isLocal) {
     const { snapshot } = accepted;

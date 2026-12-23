@@ -48,6 +48,42 @@ function interrupt(options, onSaved = () => {}) {
   });
 }
 
+test('completed local snapshots support status checks and original Bridge delivery without another upload', async t => {
+  const { options, path } = await fixture(t);
+  await interrupt(options);
+  await unlink(path);
+  const snapshot = { ...accepted, status: 'completed', result: { availability: 'local' },
+    billing: { status: 'settled', credits_charged: '0.0670' } };
+  const calls = [];
+  const read = (args, resumeLocalOperation = stopped, response = snapshot) =>
+    runReader(['--task', accepted.id, ...args], {
+      ...options, fetch: mockFetch(calls, response), parseLocalFile: stopped, resumeLocalOperation,
+    });
+  assert.deepEqual(JSON.parse((await read(['--no-wait', '--json'])).stdout), snapshot);
+  assert.match((await read(['--no-wait'])).stdout, /original device/);
+  const resumed = await read(['--json'], async binding => {
+    assert.equal(binding.operationId, operation.operationId);
+    return result;
+  });
+  assert.deepEqual(JSON.parse(resumed.stdout), { ...snapshot, result });
+  const malformed = { ...snapshot, result: { availability: 'local', text: 'unexpected' } };
+  assert.equal(JSON.parse((await read(['--json'], stopped, malformed)).stdout).error.code, 'invalid_response');
+  assert.equal(calls.length, 4);
+  assert.ok(calls.every(([method, url]) => method === 'GET' && url.endsWith('/' + accepted.id)));
+});
+
+test('a device without a local binding receives the completion notice only', async t => {
+  const { options } = await fixture(t);
+  const snapshot = { ...accepted, status: 'completed', result: { availability: 'local' } };
+  const calls = [];
+  const reply = await runReader(['--task', accepted.id], {
+    ...options, fetch: mockFetch(calls, snapshot), parseLocalFile: stopped, resumeLocalOperation: stopped,
+  });
+  assert.equal(reply.exitCode, 0);
+  assert.match(reply.stdout, /original device/);
+  assert.equal(calls.length, 1);
+});
+
 test('records the operation before continuing the foreground parse and resumes after the source is removed', async (t) => {
   const { path, options, env } = await fixture(t);
   const calls = [];
