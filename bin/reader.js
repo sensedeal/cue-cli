@@ -246,15 +246,21 @@ export async function runReader(args, {
   if (noWait) return delivered(render(accepted.snapshot, json));
   const { snapshot: initialSnapshot } = accepted;
   const localComplete = initialSnapshot.status === 'completed' && initialSnapshot.result?.availability === 'local';
-  if (task && (activeStatuses.includes(initialSnapshot.status) || localComplete)) {
+  const receiptExpired = initialSnapshot.status === 'failed' && initialSnapshot.error?.code === 'reader_expired';
+  if (task && (activeStatuses.includes(initialSnapshot.status) || localComplete || receiptExpired)) {
     const binding = await findReaderOperation(key, task, env);
+    if (receiptExpired && !binding?.operationId) return render(initialSnapshot, json);
     if (binding) {
       try {
         const resume = resumeLocalOperation ?? (await import('./reader-bridge.js')).resumeLocalOperation;
-        taskProgressReporter(json ? undefined : onProgress)?.(initialSnapshot);
+        if (!receiptExpired) taskProgressReporter(json ? undefined : onProgress)?.(initialSnapshot);
         const onDiscoveredOperation = operationId => rememberReaderOperation(key, env, { ...binding, operationId });
-        return renderLocalResult(initialSnapshot, await resume({ ...binding, waitMs, onDiscoveredOperation }), json);
+        const recovered = await resume({ ...binding, waitMs, onDiscoveredOperation });
+        const snapshot = { ...initialSnapshot };
+        if (receiptExpired) delete snapshot.error;
+        return renderLocalResult(snapshot, recovered, json);
       } catch (error) {
+        if (receiptExpired) return render(initialSnapshot, json);
         if (error?.code === 'local_operation_not_confirmed') {
           return localFailure(initialSnapshot, json, error.code, 'The original Bridge operation is awaiting confirmation. Run cue reader --task ' + task + ' to check again.');
         }

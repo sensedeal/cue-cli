@@ -72,6 +72,31 @@ test('completed local snapshots support status checks and original Bridge delive
   assert.ok(calls.every(([method, url]) => method === 'GET' && url.endsWith('/' + accepted.id)));
 });
 
+test('expired cloud receipt still permits retrieval of a saved local result only', async t => {
+  const { options, path } = await fixture(t);
+  await interrupt(options);
+  await unlink(path);
+  const expired = { ...accepted, status: 'failed', billing: { status: 'unavailable' },
+    error: { code: 'reader_expired', message: 'Cloud receipt expired.', retryable: false } };
+  const calls = [];
+  const read = (resumeLocalOperation, snapshot = expired, args = [], apiKey = owner) =>
+    runReader(['--task', accepted.id, '--json', ...args], {
+      ...options, apiKey, fetch: mockFetch(calls, snapshot), parseLocalFile: stopped, resumeLocalOperation,
+    });
+  const reply = await read(async binding => {
+    assert.equal(binding.operationId, operation.operationId);
+    return result;
+  });
+  assert.deepEqual(JSON.parse(reply.stdout), { ...accepted, status: 'completed', billing: expired.billing, result });
+  assert.deepEqual(JSON.parse((await read(stopped, expired, ['--no-wait'])).stdout), expired);
+  assert.deepEqual(JSON.parse((await read(stopped, expired, [], other)).stdout), expired);
+  assert.deepEqual(JSON.parse((await read(async () => { throw new Error('cache missing'); })).stdout), expired);
+  const failed = { ...expired, error: { ...expired.error, code: 'reader_failed' } };
+  assert.deepEqual(JSON.parse((await read(stopped, failed)).stdout), failed);
+  assert.equal(calls.length, 5);
+  assert.ok(calls.every(([method]) => method === 'GET'));
+});
+
 test('a device without a local binding receives the completion notice only', async t => {
   const { options } = await fixture(t);
   const snapshot = { ...accepted, status: 'completed', result: { availability: 'local' } };
