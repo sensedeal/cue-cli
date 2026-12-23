@@ -7,6 +7,7 @@ import { apiBase } from './api.js';
 const supportedBases = new Set([
   apiBase.slice(0, -1),
   new URL('/a/api', apiBase).href,
+  new URL('/api', apiBase).href,
 ]);
 
 const missing = { code: 'missing_credentials', message: 'Cue credentials are required.' };
