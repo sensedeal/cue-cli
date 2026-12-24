@@ -227,3 +227,21 @@ test('a silent Bridge ends the wait without calling cancel_parse or submitting a
     call => call('get_parse_status', { operation_id: operationId })), { name: 'AbortError' });
   assert.deepEqual(calls, ['get_parse_status', 'close']);
 });
+
+test('uses the Bridge text and bundle size limits before reading an artifact', async () => {
+  const MiB = 1024 * 1024;
+  const read = async () => { throw new Error('started artifact read'); };
+  for (const detail of ['text', 'grounded', 'layout']) {
+    const max = (detail === 'text' ? 256 : 64) * MiB;
+    const deliver = result_bytes => {
+      const result = detail === 'text'
+        ? { kind: 'artifact', result_id: 'original', result_bytes }
+        : { kind: 'bundle', detail, result_id: 'original', parts: {
+            content: { part: 'content', result_bytes, storage: { kind: 'artifact', next_cursor: 'start' } },
+          } };
+      return deliverOperation(read, assert.fail, { ...complete, result }, operationId, detail);
+    };
+    await assert.rejects(deliver(max), /started artifact read/);
+    await assert.rejects(deliver(max + 1), /Invalid Bridge result reference/);
+  }
+});
