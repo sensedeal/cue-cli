@@ -308,7 +308,7 @@ export async function runReader(args, {
   }
 
   const current = await pollTaskSnapshot(send, accepted.snapshot, {
-    waitMs, pollIntervalMs, reportProgress: taskProgressReporter(json ? undefined : onProgress),
+    waitMs, pollIntervalMs, renewOnResponse: true, reportProgress: taskProgressReporter(json ? undefined : onProgress),
   });
   if (!current.snapshot) return delivered(acceptedTaskError(requestFailure(json, current, accepted.snapshot.id), accepted.snapshot));
   let { snapshot } = current;

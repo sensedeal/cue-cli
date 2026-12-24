@@ -29,7 +29,7 @@ Cue CLI 随包安装 Reader Bridge，无需单独安装。
 
 运行 `cue reader ~/Downloads/年报.pdf` 会直接上传这份文件并解析，脚本加上 `--json` 即可。工作区只约束 Agent 自主查找文件的范围。你可以指定工作区外的文件，系统和宿主的访问权限仍然生效。
 
-公开 HTTPS 链接默认返回正文。用 `cue reader --help` 核对网址是否支持 `--detail`。网址的 `grounded` 和 `layout` 结果包以 JSON 字符串保存在 `result.text`，解码后读取 `content.text` 和 `grounding.value`。本地文件默认返回 Markdown。需要定位原文时，首次提交就指定 `--detail grounded`，支持版面解析的 PDF 可选 `--detail layout`。本地解析请保持命令运行。中断后如已取得任务编号，用 `cue reader --task <ID>` 续查。普通正文与本地文件从 `--json` 输出中取 `result.text`，积分信息单独保留。
+公开 HTTPS 链接默认返回正文。用 `cue reader --help` 核对网址是否支持 `--detail`。网址的 `grounded` 和 `layout` 结果包以 JSON 字符串保存在 `result.text`，解码后读取 `content.text` 和 `grounding.value`。本地文件默认返回 Markdown。需要定位原文时，首次提交就指定 `--detail grounded`，支持版面解析的 PDF 可选 `--detail layout`。本地解析请保持命令运行。只要持续收到解析状态，哪怕进度百分比不变，Reader 也会继续等待。中断后如已取得任务编号，用 `cue reader --task <ID>` 续查。普通正文与本地文件从 `--json` 输出中取 `result.text`，积分信息单独保留。
 
 ## 常用场景
 

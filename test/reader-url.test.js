@@ -263,3 +263,18 @@ test('rejects an insecure source URL before registration', async () => {
   assert.equal(result.exitCode, 2);
   assert.equal(JSON.parse(result.stdout).error.code, 'invalid_url');
 });
+
+test('responsive URL tasks keep polling the original ID beyond the idle window', async () => {
+  let reads = 0;
+  const result = await runReader(['--task', pending.id, '--json'], {
+    apiKey, waitMs: 300, pollIntervalMs: 60,
+    fetch: async (url, options) => {
+      assert.equal(options.method, 'GET');
+      if (url.pathname.endsWith('/credits/balance')) return new Response(null, { status: 503 });
+      assert.equal(url.pathname, '/api/v1/cue/tasks/' + pending.id);
+      return Response.json(++reads < 8 ? pending : completed);
+    },
+  });
+  assert.equal(reads, 8);
+  assert.equal(JSON.parse(result.stdout).status, 'completed');
+});

@@ -182,24 +182,38 @@ async function withBridge({ args, cwd, env, waitMs, discoverOperation }, action)
     cwd, env, stderr: 'ignore', maxBufferSize: 1024 * 1024,
   });
   const client = new Client({ name: 'cue-cli', version: '1.0.0' });
-  const signal = AbortSignal.timeout(waitMs);
+  return runBridgeSession(client, transport, waitMs, discoverOperation, action);
+}
+
+export async function runBridgeSession(client, transport, waitMs, discoverOperation, action) {
+  // A live parse can run indefinitely. A stuck journal lock is not a parse heartbeat.
+  const controller = new AbortController();
+  const { signal } = controller;
+  const timer = setTimeout(() => controller.abort(), waitMs);
+  const renew = () => { if (!signal.aborted) timer.refresh(); };
   const call = async (name, args) => {
     const response = await requestWithSignal(signal, requestSignal =>
-      client.callTool({ name, arguments: args }, undefined, { signal: requestSignal }));
+      client.callTool({ name, arguments: args }, undefined, {
+        signal: requestSignal, timeout: waitMs, resetTimeoutOnProgress: true, onprogress: renew,
+      }));
     if (!response.structuredContent || (response.isError && response.structuredContent.status !== 'failed')) {
       throw new Error('Bridge tool failed.');
     }
+    if (response.structuredContent.status !== 'failed') renew();
     return response.structuredContent;
   };
   try {
     await requestWithSignal(signal, requestSignal => client.connect(transport, { signal: requestSignal, timeout: 5000 }));
+    renew();
     if (discoverOperation) {
       const { tools } = await requestWithSignal(signal, requestSignal => client.listTools(undefined, { signal: requestSignal }));
+      renew();
       const schema = tools.find(tool => tool.name === 'get_parse_status')?.inputSchema;
       if (!schema?.properties?.operation_id || schema.required?.includes('operation_id')) throw discoveryUnsupported();
     }
     return await action(call, operationStatusReader(call, signal));
   } finally {
+    clearTimeout(timer);
     await client.close();
   }
 }
