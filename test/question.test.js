@@ -185,3 +185,19 @@ test('research accepts all distinct choices returned by the service', async () =
   });
   assert.deepEqual(JSON.parse(result.stdout).confirmation?.choices, choices);
 });
+
+test('automatic research distinguishes plan errors from key conflicts and never resubmits', async () => {
+  for (const [code, expected] of [
+    ['research_plan_stale', 'research_plan_stale'],
+    ['idempotency_conflict', 'idempotency_conflict'],
+    ['internal_detail', 'request_conflict'],
+  ]) {
+    let count = 0;
+    const result = await runQuestion([query, '--json'], { apiKey, fetch: async () => {
+      count++;
+      return Response.json({ error: { code } }, { status: 409 });
+    } });
+    assert.equal(count, 1);
+    assert.equal(JSON.parse(result.stdout).error.code, expected);
+  }
+});

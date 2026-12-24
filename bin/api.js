@@ -26,7 +26,7 @@ export async function requestCueJson(request, apiKey, path, { body, idempotencyK
       method, headers, body: JSON.stringify(body),
       redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
     });
-    if (path === 'tasks' && body && ((response.status === 404 && !body.kind)
+    if (path === 'tasks' && body && (([404, 409].includes(response.status) && !body.kind)
       || (body.kind === 'research' && [403, 404, 409].includes(response.status))
       || (response.status === 422 && body.kind === 'reader'))) {
       const data = await response.json().catch(() => undefined);
