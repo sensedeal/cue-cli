@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { failure, isTaskId, requestCueJson } from './api.js';
-import { isPlanRequest, planUnavailable } from './one-time.js';
 import { taskCredential } from './credentials.js';
 import { deliverResearch, validSnapshot as validResearch } from './research.js';
 import { deliverSearch, isSnapshot as validSearch } from './search.js';
@@ -28,7 +27,6 @@ export async function runQuestion(args, options = {}) {
   if (parsed.positionals.length !== 1 || !isQuestion(query) || Buffer.byteLength(query) > 262144) {
     return failure(json, 2, 'invalid_arguments', 'Pass one quoted question.');
   }
-  if (isPlanRequest(query)) return planUnavailable(json);
   const credential = await taskCredential({ ...options, json, noWait });
   if (credential.result) return credential.result;
   if (credential.error) return failure(json, 3, credential.error.code, credential.error.message);

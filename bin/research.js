@@ -7,14 +7,13 @@ import { taskCredential } from './credentials.js';
 import { addTaskCredits, appendCredits, withValidatedBilling } from './credit.js';
 import { researchInteraction, researchResponse } from './research-interaction.js';
 import { researchReportBody } from './research-report.js';
-import { isPlanRequest, planUnavailable } from './one-time.js';
 
 const usage = zh ? `用法:
   cue research <问题> [--buddy <名称> | --clarify] [--no-wait] [--json]
   cue research --task <ID> [--no-wait] [--json]
   cue research --json [--no-wait] < response.json
 
-深度调研默认直接执行，可能消耗积分。定时任务请在站内或外部 Agent 设置。
+每次调用只提交一次调研，默认直接执行，可能消耗积分。
 --buddy  指定搭子完整名称，和 --clarify 二选一。
 --clarify  先澄清调研范围。
 --no-wait  提交后立即返回当前状态。
@@ -33,7 +32,7 @@ Options:
 
 Research starts immediately and may use credits. --no-wait still submits.
 For a JSON form, send action "respond", interaction_id, choice_id and answers on stdin.
-Manage recurring tasks on the Cue website or in your agent.`;
+Each new request runs once.`;
 
 const active = ['preparing', 'running'];
 const terminalErrors = ['failed', 'canceled', 'expired'];
@@ -206,12 +205,13 @@ export async function runResearch(args, {
   if ((clarify || buddy !== undefined) && (task || responding)) {
     return failure(json, 2, 'invalid_arguments', '--buddy and --clarify are only for new, one-time research.');
   }
-  if (query && isPlanRequest(query)) return planUnavailable(json);
   let input;
   if (responding) {
     try {
       input = await readInput();
-      if (['confirm_schedule', 'select_schedule'].includes(JSON.parse(input)?.action)) return planUnavailable(json);
+      if (JSON.parse(input)?.action !== 'respond') {
+        return failure(json, 2, 'invalid_interaction', 'Enter a valid research response.');
+      }
     } catch {
       return failure(json, 2, 'invalid_interaction', 'Enter a valid research response.');
     }
