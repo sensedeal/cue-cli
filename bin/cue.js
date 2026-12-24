@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { zh } from './locale.js';
 import { failure } from './api.js';
 import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
@@ -17,10 +18,8 @@ import { checkUpdate, offerUpdate } from './update.js';
 import { reserveSubmission } from './task-submission.js';
 
 const commands = { credit: runCredit, login: runLogin, reader: runReader, research: runResearch, search: runSearch };
-const runningMessages = { search: 'Searching Cue…', research: 'Research is running…', reader: 'Reading your source…' };
+const runningMessages = zh ? { search: '正在查询数据…', research: '正在进行深度调研…', reader: '正在解析内容…' } : { search: 'Searching Cue…', research: 'Research is running…', reader: 'Reading your source…' };
 
-const locale = process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || '';
-const zh = /^zh(?:$|[_.-])/i.test(locale);
 const usage = zh ? `用法: cue <命令> [选项]
       cue "<问题>" [--json] [--no-wait]
 
@@ -114,7 +113,7 @@ if (args[0] === 'update') {
       }
     }
   }
-} else if (args.length === 0 || (args.length === 1 && ['-h', '--help'].includes(args[0]))) {
+} else if (args.length === 0 || (args.length === 1 && ['-h', '--help', 'help'].includes(args[0]))) {
   console.log(usage);
 } else if (args.length === 1 && ['-V', '--version'].includes(args[0])) {
   const packageFile = new URL('../package.json', import.meta.url);
@@ -122,7 +121,7 @@ if (args[0] === 'update') {
   console.log(version);
 } else if (Object.hasOwn(commands, args[0]) || isQuestion(args[0])) {
   const onPending = process.stdout.isTTY ? pending => {
-    console.error(`Open ${pending.verification_url} to approve this device.\nUser code: ${pending.user_code}`);
+    console.error(zh ? `打开 ${pending.verification_url} 授权此设备。\n授权码：${pending.user_code}` : `Open ${pending.verification_url} to approve this device.\nUser code: ${pending.user_code}`);
     const term = process.env.TERM;
     if (process.stdin.isTTY && process.stderr.isTTY && term
       && !/^(?:dumb|vt\d+)(?:$|-)/i.test(term) && process.stderr.hasColors(16)) {
@@ -144,10 +143,10 @@ if (args[0] === 'update') {
     readInput: process.stdin.isTTY ? undefined : () => readResearchInput(process.stdin),
     onPending,
     onLocalReaderAccepted: process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY ? taskId => {
-      console.error(`Cue Reader task ${taskId} was accepted. To check or resume, run: cue reader --task ${taskId}`);
+      console.error(zh ? `内容解析任务已受理，续查请运行 cue reader --task ${taskId}` : `Cue Reader task ${taskId} was accepted. To check or resume, run: cue reader --task ${taskId}`);
     } : undefined,
     onProgress: process.stdout.isTTY && process.stderr.isTTY ? ({ kind, status }) => {
-      console.error(status === 'preparing' ? 'Cue is preparing your request…' : runningMessages[kind]);
+      console.error(status === 'preparing' ? (zh ? '正在准备任务…' : 'Cue is preparing your request…') : runningMessages[kind]);
     } : undefined,
   });
   await writeLine(process.stdout, result.stdout);

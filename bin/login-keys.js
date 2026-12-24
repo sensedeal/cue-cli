@@ -1,9 +1,15 @@
+import { zh } from './locale.js';
 import { parseArgs } from 'node:util';
 
 import { apiBase, failure } from './api.js';
 import { deviceAuthorizationHint } from './credentials.js';
 
-const usage = `Usage:
+const usage = zh ? `用法:
+  cue login keys [--json]
+
+查看账号的 API Key 列表，不显示密钥原文。需要设备授权。
+--json 返回密钥元数据。
+-h, --help  显示帮助。` : `Usage:
   cue login keys [--json]
 
 Options:

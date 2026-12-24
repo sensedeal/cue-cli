@@ -1,3 +1,4 @@
+import { zh } from './locale.js';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
@@ -6,7 +7,14 @@ import { apiBase, acceptedTaskError, failure, isTaskId, pollTaskSnapshot, taskPr
 import { taskCredential } from './credentials.js';
 import { addTaskCredits, appendCredits, withValidatedBilling } from './credit.js';
 
-const usage = `Usage:
+const usage = zh ? `用法:
+  cue search <问题> [--no-wait] [--json]
+  cue search --task <ID> [--no-wait] [--json]
+
+数据快查只返回快答，不启动深度调研。
+--no-wait  立即返回任务状态。已取得任务编号时用 --task 续查。
+--json  返回一个 JSON 对象。若首次提交未收到回执，可重复原命令恢复。
+-h, --help  显示帮助。` : `Usage:
   cue search <question> [--no-wait] [--json]
   cue search --task <ID> [--no-wait] [--json]
 

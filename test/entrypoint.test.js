@@ -61,3 +61,15 @@ test('invalid command lines do not echo input or break JSON consumers', () => {
   assert.equal(text.status, 2);
   assert.doesNotMatch(text.stderr, /private-example/);
 });
+
+test('Chinese help covers all commands without signing in', () => {
+  for (const command of ['login', 'login keys', 'search', 'research', 'reader', 'credit', 'update']) {
+    const result = spawnSync(process.execPath, [entrypoint, ...command.split(' '), '--help'], {
+      encoding: 'utf8', env: { ...process.env, LC_ALL: 'zh_CN.UTF-8' },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /^用法:/);
+    assert.ok(result.stdout.includes('cue ' + command));
+    assert.doesNotMatch(result.stdout, /Usage:|Reader accepts|Options:/);
+  }
+});

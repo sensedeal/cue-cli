@@ -1,3 +1,4 @@
+import { zh } from './locale.js';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -10,7 +11,7 @@ const supportedBases = new Set([
   new URL('/api', apiBase).href,
 ]);
 
-const missing = { code: 'missing_credentials', message: 'Cue credentials are required.' };
+const missing = { code: 'missing_credentials', message: zh ? '请运行 cue login 登录，或设置 CUE_API_KEY 后重试。' : 'Run cue login or set CUE_API_KEY, then retry.' };
 const wrongEnvironment = {
   code: 'unsupported_api_environment',
   message: 'The configured credential belongs to an API environment this Cue CLI does not support.',

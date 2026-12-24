@@ -1,3 +1,4 @@
+import { zh } from './locale.js';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
@@ -8,7 +9,13 @@ import { loadCueCredential } from './credentials.js';
 import { runCredit } from './credit.js';
 import { describeDeviceAuthorization, pollDeviceAuthorization, startDeviceAuthorization } from './device-auth.js';
 
-const usage = `Usage:
+const usage = zh ? `用法:
+  cue login [--json]
+  cue login keys [--json]
+
+运行 cue login，扫码或打开链接授权。脚本可使用环境变量 CUE_API_KEY。
+--json 返回授权状态。授权后再次运行 cue login --json 完成登录。
+-h, --help  显示帮助。` : `Usage:
   cue login [--json]
   cue login keys [--json]
 
