@@ -1,3 +1,4 @@
+import { zh } from './locale.js';
 import { randomUUID } from 'node:crypto';
 import { parseArgs, stripVTControlCharacters } from 'node:util';
 
@@ -7,7 +8,16 @@ import { addTaskCredits, appendCredits, isCreditAmount, withValidatedBilling } f
 import { checkLocalSource, requestUploadReference, sameLocalSource } from './reader-local.js';
 import { findReaderOperation, rememberReaderOperation } from './reader-recovery.js';
 
-const usage = `Usage:
+const usage = zh ? `用法:
+  cue reader <URL> [--detail <格式>] [--no-wait] [--json]
+  cue reader <文件路径> [--detail <格式>] [--json]
+  cue reader --task <ID> [--no-wait] [--json]
+
+支持 API Key 或设备登录。解析公开网页链接或指定的本地文件。文件直接上传，无需另装 Bridge。
+--detail  默认 text，原文定位用 grounded，支持版面解析的 PDF 可用 layout。
+--no-wait  提交网址或续查时立即返回当前状态。本地文件首次解析请保持终端运行。
+--json  返回一个 JSON 对象。中断后在原设备上用 --task 续查，无需重新上传。
+-h, --help  显示帮助。` : `Usage:
   cue reader <URL> [--detail <level>] [--no-wait] [--json]
   cue reader <PATH> [--detail <level>] [--json]
   cue reader --task <ID> [--no-wait] [--json]

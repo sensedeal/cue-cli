@@ -5,7 +5,7 @@ import { runResearch } from '../bin/research.js';
 
 const apiKey = 'synthetic';
 const retired = [
-  '查看定时计划', '查看搭子「投顾」的计划「投顾早报」', '查看计划「投顾早报」今天的历史',
+  '暂停科技早报计划', '每天发送一份简报', '查看定时计划', '查看搭子「投顾」的计划「投顾早报」', '查看计划「投顾早报」今天的历史',
   '暂停计划「投顾早报」', '恢复计划「投顾早报」', '请帮我暂停科技早报的定时计划',
   '为搭子「投顾」创建定时计划「科技早报」：每个工作日 08:30，研究「科技股有哪些重要变化？」',
   '用投顾早报搭子，每个交易日北京时间 8 点跑早报', '每个工作日北京时间早上8点，用投顾早报搭子跑两份',
@@ -51,3 +51,19 @@ test('old schedule responses stop without submitting or authorizing', async () =
     assert.equal(JSON.parse(result.stdout).error.code, 'schedule_not_supported');
   }
 });
+
+for (const run of [runQuestion, runResearch]) {
+  test(run.name + ' accepts financial plans and questions about daily data', async () => {
+    for (const query of ['查询美的集团最新股票回购计划', '查看宁德时代股权激励计划',
+      '每天发行多少只新基金？', '每年研发支出占营收多少？', '每周发生了哪些股权变动？']) {
+      let calls = 0;
+      const result = await run([query, '--no-wait'], { apiKey, fetch: async (url, req) => {
+        calls++;
+        assert.equal(JSON.parse(req.body).input.query, query);
+        return Response.json({ id: 'task_original', kind: 'research', resolved_kind: 'research', status: 'running' });
+      } });
+      assert.equal(calls, 1, query);
+      assert.equal(result.exitCode, 0, query);
+    }
+  });
+}

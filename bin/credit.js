@@ -1,9 +1,16 @@
+import { zh } from './locale.js';
 import { parseArgs } from 'node:util';
 
 import { apiBase, failure, isTaskId } from './api.js';
 import { commandCredential } from './credentials.js';
 
-const usage = `Usage:
+const usage = zh ? `用法:
+  cue credit [--json]
+  cue credit usage --task <ID> [--json]
+
+查看积分余额。使用 usage --task 查询原任务的扣费状态和金额。
+--json 返回一个 JSON 对象。待结算或暂不可查不代表免费。
+-h, --help  显示帮助。` : `Usage:
   cue credit [--json]
   cue credit usage --task <ID> [--json]
 

@@ -1,3 +1,4 @@
+import { zh } from './locale.js';
 import { randomUUID } from 'node:crypto';
 import { parseArgs, stripVTControlCharacters } from 'node:util';
 
@@ -8,7 +9,17 @@ import { researchInteraction, researchResponse } from './research-interaction.js
 import { researchReportBody } from './research-report.js';
 import { isPlanRequest, planUnavailable } from './one-time.js';
 
-const usage = `Usage:
+const usage = zh ? `用法:
+  cue research <问题> [--buddy <名称> | --clarify] [--no-wait] [--json]
+  cue research --task <ID> [--no-wait] [--json]
+  cue research --json [--no-wait] < response.json
+
+深度调研默认直接执行，可能消耗积分。定时任务请在站内或外部 Agent 设置。
+--buddy  指定搭子完整名称，和 --clarify 二选一。
+--clarify  先澄清调研范围。
+--no-wait  提交后立即返回当前状态。
+--json  返回一个 JSON 对象。表单续答从标准输入传入 action 为 respond 的 JSON，包含 interaction_id、choice_id 和 answers。
+-h, --help  显示帮助。` : `Usage:
   cue research <question> [--buddy <name> | --clarify] [--no-wait] [--json]
   cue research --task <ID> [--no-wait] [--json]
   cue research --json [--no-wait] < response.json
