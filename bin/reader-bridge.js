@@ -12,13 +12,15 @@ import { isDeviceKey } from './credentials.js';
 import { sameLocalSource } from './reader-local.js';
 import { isReaderOperationId } from './reader-recovery.js';
 
-const maxResultBytes = 64 * 1024 * 1024;
+// Match the bundled Bridge's direct text and grounding delivery profiles.
+const maxTextBytes = 256 * 1024 * 1024;
+const maxBundleBytes = 64 * 1024 * 1024;
 const initialStatusIntervalMs = 1000;
 const maxStatusIntervalMs = 4000;
 const journalLockRetryMs = 250;
 const sourceChangedErrors = ['SOURCE_CHANGED_DURING_SUBMISSION', 'FILE_CHANGED_DURING_OPEN', 'FILE_NOT_FOUND'];
 
-async function readArtifact(call, resultId, expectedBytes, cursor, part) {
+async function readArtifact(call, resultId, expectedBytes, maxResultBytes, cursor, part) {
   if (typeof resultId !== 'string' || !Number.isSafeInteger(expectedBytes)
     || expectedBytes < 0 || expectedBytes > maxResultBytes || (part && (typeof cursor !== 'string' || !cursor))) {
     throw new Error('Invalid Bridge result reference.');
@@ -56,12 +58,12 @@ async function readerResult(call, result, detail) {
     if (result?.kind === 'inline' && typeof result.text === 'string') return { ...output, text: result.text };
     if (result?.kind === 'artifact') {
       // The parse cursor resumes after the preview. Read from byte zero for CLI output.
-      const text = await readArtifact(call, result.result_id, result.result_bytes);
+      const text = await readArtifact(call, result.result_id, result.result_bytes, maxTextBytes);
       return { ...output, text };
     }
   } else if (result?.kind === 'bundle' && result.detail === detail) {
     const { content, grounding } = result.parts;
-    const readPart = part => readArtifact(call, result.result_id, part.result_bytes, part.storage.next_cursor, part.part);
+    const readPart = part => readArtifact(call, result.result_id, part.result_bytes, maxBundleBytes, part.storage.next_cursor, part.part);
     const text = content.storage.kind === 'inline' ? content.storage.text : await readPart(content);
     const evidence = grounding.storage.kind === 'inline' ? grounding.storage.value : JSON.parse(await readPart(grounding));
     if (typeof text === 'string' && evidence && typeof evidence === 'object') {
