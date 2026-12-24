@@ -190,9 +190,14 @@ export async function runReader(args, {
   }
   const { values: { help, json, detail, 'no-wait': noWait, task }, positionals } = parsed;
   if (help) return { exitCode: 0, stdout: usage };
+  if (detail !== undefined && !levels.includes(detail)) {
+    return failure(json, 2, 'invalid_arguments', zh
+      ? '--detail 仅支持 text、grounded 或 layout。'
+      : '--detail must be text, grounded, or layout.');
+  }
   const [source] = positionals;
   const valid = task === undefined
-    ? positionals.length === 1 && source.trim() && (detail === undefined || levels.includes(detail))
+    ? positionals.length === 1 && source.trim()
     : isTaskId(task) && positionals.length === 0 && detail === undefined;
   if (!valid) return failure(json, 2, 'invalid_arguments', 'Enter one URL, one local path, or a task ID. Run cue reader --help.');
   const isLocal = !task && !/^https?:/i.test(source);
