@@ -47,7 +47,13 @@ export async function runQuestion(args, options = {}) {
     }
     if ([401, 403].includes(reply.status)) return failure(json, 3, 'invalid_credentials', 'Check your Cue credentials.');
     if (reply.status === 402) return failure(json, 1, 'insufficient_credits', 'Insufficient Cue credits.');
-    if (reply.status === 409) return failure(json, 1, 'idempotency_conflict', 'Check the original request.');
+    if (reply.status === 409) {
+      if (reply.code === 'research_plan_stale') {
+        return failure(json, 1, reply.code, 'Cue could not start the original research plan. Check the task before starting another.');
+      }
+      if (reply.code === 'idempotency_conflict') return failure(json, 1, reply.code, 'Check the original request.');
+      return failure(json, 1, 'request_conflict', 'Check the original request.');
+    }
     if (reply.status === 413 || reply.status === 422) return failure(json, 2, 'invalid_input', 'Cue could not accept this question.');
     return failure(json, 1, 'unavailable', 'Retry the same question to recover the request.',
       [408, 429].includes(reply.status) || reply.status >= 500);
