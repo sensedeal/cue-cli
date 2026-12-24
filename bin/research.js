@@ -104,6 +104,15 @@ export function validSnapshot(snapshot, task) {
 
 function requestFailure(json, response, task, confirming = false) {
   const { status, invalid } = response;
+  if (status === 404 && response.code === 'research_buddy_not_found') {
+    return failure(json, 2, response.code, zh ? '未找到指定搭子，请核对完整名称。' : 'Buddy not found. Check the exact name.');
+  }
+  if (status === 409 && response.code === 'research_buddy_ambiguous') {
+    return failure(json, 2, response.code, zh ? '有多个同名搭子，请指定唯一名称。' : 'Multiple buddies match. Specify a unique name.');
+  }
+  if (status === 403 && response.code === 'research_buddy_unavailable') {
+    return failure(json, 3, response.code, zh ? '当前账号无法使用该搭子。' : 'This account cannot access the selected buddy.');
+  }
   if (status === 401 || status === 403) return failure(json, 3, 'invalid_credentials', 'Cue credentials are invalid or have insufficient access.');
   if (status === 402) return failure(json, 1, 'insufficient_credits', 'There are not enough Cue credits to start this research.');
   if (status === 404 && task) return failure(json, 1, 'task_not_found', 'Cue task not found.');

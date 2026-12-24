@@ -113,10 +113,13 @@ function showSnapshot(snapshot, json) {
     return { exitCode, stdout: `Search task ${snapshot.id} is ${snapshot.status}. Resume with cue search --task ${snapshot.id}` };
   }
 
-  const { answer, sources, missing } = snapshot.result;
-  const lines = [answer];
-  if (sources.length) lines.push('', 'Sources', ...sources.map(source => `- ${source.title}${source.url ? ` (${source.url})` : ''}`));
-  if (missing?.length) lines.push('', 'Missing information', ...missing.map(item => `- ${item}`));
+  const { answer, sources, missing, outcome } = snapshot.result;
+  const lines = [];
+  if (outcome === 'partial') lines.push(zh ? '仅查到部分结果' : 'Partial results');
+  if (outcome === 'no_data') lines.push(zh ? '未查到匹配数据' : 'No matching data');
+  lines.push(answer);
+  if (sources.length) lines.push('', zh ? '来源' : 'Sources', ...sources.map(source => `- ${source.title}${source.url ? ` (${source.url})` : ''}`));
+  if (missing?.length) lines.push('', zh ? '缺失信息' : 'Missing information', ...missing.map(item => `- ${item}`));
   appendCredits(lines, snapshot);
   return { exitCode, stdout: lines.join('\n') };
 }
