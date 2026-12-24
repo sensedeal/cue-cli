@@ -353,3 +353,20 @@ test('checks the original task when a confirmation response is lost after accept
     ['GET', '/api/v1/cue/tasks/task_example'],
   ]);
 });
+
+test('distinguishes buddy selection errors from key and submission conflicts without fallback', async () => {
+  for (const [status, code] of [[404, 'research_buddy_not_found'], [409, 'research_buddy_ambiguous'], [403, 'research_buddy_unavailable']]) {
+    const calls = [];
+    const response = await runResearch([question, '--buddy', 'Observatory', '--json'], {
+      apiKey, fetch: async (_, init) => {
+        calls.push(JSON.parse(init.body));
+        return Response.json({ error: { code, message: 'untrusted detail' } }, { status });
+      },
+    });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].input.buddy_name, 'Observatory');
+    assert.equal(JSON.parse(response.stdout).error.code, code);
+    assert.doesNotMatch(response.stdout, /untrusted detail/);
+    assert.notEqual(response.exitCode, 0);
+  }
+});

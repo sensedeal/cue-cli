@@ -274,3 +274,14 @@ test('recovers a lost submission response using the original idempotency key', a
   assert.equal(keys.length, 2);
   assert.equal(keys[0], keys[1]);
 });
+
+test('terminal distinguishes incomplete and empty data even without a missing list', async () => {
+  for (const [outcome, marker] of [['partial', /Partial results|部分结果/], ['no_data', /No matching data|未查到匹配数据/]]) {
+    const reply = await runSearch(['--task', active.id, '--no-wait'], {
+      apiKey, fetch: async () => Response.json({ ...completed, result: { outcome, answer: 'Example', sources: [] } }),
+    });
+    assert.equal(reply.exitCode, 0);
+    assert.match(reply.stdout, marker);
+    assert.match(reply.stdout, /Example/);
+  }
+});
