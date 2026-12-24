@@ -102,3 +102,34 @@ test('does not forward or refresh the old OAuth credentials', (t) => {
   assert.ok(!result.stdout.includes(oldAccess) && !result.stdout.includes(oldRefresh));
   assert.equal(readFileSync(oauth, 'utf8'), oldCredentials);
 });
+
+test('pending metadata authorization does not replace a working CLI credential', async t => {
+  const { loadRuntimeCueCredential } = await import('../bin/credential-vault.js');
+  const { runLoginKeys } = await import('../bin/login-keys.js');
+  const env = { CUE_HOME: fixture(t) };
+  const load = () => loadRuntimeCueCredential(env, async () => ({ read: async () => state }));
+  let state = { session: { expiresAt: Date.now() + 60000 } };
+  assert.equal((await load()).error.code, 'device_credentials_required');
+  const config = join(env.CUE_HOME, 'config.json');
+  writeFileSync(config, JSON.stringify({ api_key: longTermKey }), { mode: 0o600 });
+  for (const expiresAt of [Date.now() + 60000, 1]) {
+    state = { session: { expiresAt } };
+    assert.deepEqual(await load(), { apiKey: longTermKey, source: 'legacy' });
+    const pending = await runLoginKeys(['--json'], {
+      loadCredential: load,
+      authorize: async options => {
+        assert.equal(options.deviceOnly, true);
+        return { result: { exitCode: 0, stdout: 'pending' } };
+      },
+      fetch: async () => assert.fail('metadata must never receive the ordinary Key'),
+    });
+    assert.equal(pending.stdout, 'pending');
+  }
+  state = { apiKey: 'skcue_synthetic', expiresAt: 1 };
+  assert.equal((await load()).error.code, 'device_credentials_required');
+  state.expiresAt = Date.now() + 60000;
+  assert.equal((await load()).source, 'system');
+  state = { session: {} };
+  writeFileSync(config, JSON.stringify({ api_key: longTermKey, base: 'https://wrong.invalid' }));
+  assert.equal((await load()).error.code, 'unsupported_api_environment');
+});

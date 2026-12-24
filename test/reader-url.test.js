@@ -278,3 +278,13 @@ test('responsive URL tasks keep polling the original ID beyond the idle window',
   assert.equal(reads, 8);
   assert.equal(JSON.parse(result.stdout).status, 'completed');
 });
+
+test('invalid detail identifies the option and choices before any file access or request', async () => {
+  for (const input of [source, 'nonexistent.pdf']) {
+    const result = await runReader([input, '--detail', 'bad-value', '--json'], {});
+    assert.equal(result.exitCode, 2);
+    const { error } = JSON.parse(result.stdout);
+    assert.equal(error.code, 'invalid_arguments');
+    assert.match(error.message, /--detail.*text.*grounded.*layout/);
+  }
+});

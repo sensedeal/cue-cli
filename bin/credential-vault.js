@@ -48,12 +48,17 @@ export function usableDeviceCredential(state, now) {
     && Number.isSafeInteger(state.expiresAt) && state.expiresAt > now;
 }
 
-export async function loadRuntimeCueCredential(env) {
+export async function loadRuntimeCueCredential(env, openVault = openCueVault) {
   if (env.CUE_API_KEY?.trim() || !isCueEnvironmentSupported(env)) return loadCueCredential(env);
   try {
-    const vault = await openCueVault(env);
+    const vault = await openVault(env);
     const state = await vault.read();
     if (usableDeviceCredential(state, Date.now())) return { apiKey: state.apiKey, source: 'system' };
+    // Pending Key management is not a credential. Leave the approval resumable.
+    if (state?.session && !state.apiKey) {
+      const saved = loadCueCredential(env);
+      if (saved.apiKey || saved.error?.code === 'unsupported_api_environment') return saved;
+    }
     if (state?.apiKey || state?.session) {
       return { error: { code: 'device_credentials_required', message: 'Run cue login to continue device authorization.' } };
     }
