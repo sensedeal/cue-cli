@@ -59,7 +59,7 @@ test('JSON mode returns the uncharged preview without invoking interactive appro
       assert.equal(options.headers.authorization, `Bearer ${apiKey}`);
       assert.equal(options.redirect, 'error');
       assert.match(options.headers['idempotency-key'], /^[a-f0-9-]{36}$/);
-      assert.deepEqual(JSON.parse(options.body), { kind: 'research', input: { query: question } });
+      assert.deepEqual(JSON.parse(options.body), { output_format: 'json', kind: 'research', input: { query: question } });
       return Response.json(preview);
     },
     choose: () => assert.fail('JSON must not invoke the terminal chooser'),

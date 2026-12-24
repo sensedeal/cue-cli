@@ -47,7 +47,7 @@ export function isSnapshot(snapshot, expectedId) {
   return activeStatuses.includes(snapshot.status);
 }
 
-async function requestTask(request, apiKey, { task, query, idempotencyKey, timeoutMs = 15000 }) {
+async function requestTask(request, apiKey, { task, query, json, idempotencyKey, timeoutMs = 15000 }) {
   const headers = { accept: 'application/json', authorization: `Bearer ${apiKey}` };
   const options = {
     method: task ? 'GET' : 'POST',
@@ -58,7 +58,7 @@ async function requestTask(request, apiKey, { task, query, idempotencyKey, timeo
   if (!task) {
     headers['content-type'] = 'application/json';
     headers['idempotency-key'] = idempotencyKey;
-    options.body = JSON.stringify({ kind: 'search', input: { query } });
+    options.body = JSON.stringify({ kind: 'search', input: { query }, ...(json && { output_format: 'json' }) });
   }
   const path = task ? `tasks/${encodeURIComponent(task)}` : 'tasks';
   try {
@@ -165,7 +165,7 @@ export async function runSearch(args, {
       return failure(json, 1, 'submission_state_unavailable', 'Search stopped before submission because Cue could not save the recovery state.', true);
     }
   }
-  const submission = { task, query, idempotencyKey: task ? undefined : reservation?.idempotencyKey ?? randomUUID() };
+  const submission = { task, query, json, idempotencyKey: task ? undefined : reservation?.idempotencyKey ?? randomUUID() };
   let submitted = await requestTask(request, key, submission);
   if (submitted.retrySubmission) {
     await delay(250);

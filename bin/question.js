@@ -39,7 +39,7 @@ export async function runQuestion(args, options = {}) {
     return failure(json, 1, 'submission_state_unavailable', 'Could not save recovery state.', true);
   }
   const reply = await requestCueJson(request, key, 'tasks', {
-    body: { input: { query } }, idempotencyKey: reservation?.idempotencyKey ?? randomUUID(),
+    body: { input: { query }, ...(json && { output_format: 'json' }) }, idempotencyKey: reservation?.idempotencyKey ?? randomUUID(),
   });
   if (reply.status) {
     if (reply.status === 404 && reply.code === 'auto_route_disabled') {

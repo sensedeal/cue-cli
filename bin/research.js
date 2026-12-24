@@ -242,7 +242,7 @@ export async function runResearch(args, {
     }
   }
   const initial = response ? await confirmResearch(send, response) : await send(task ? { task } : {
-    body: { kind: 'research', input: { query, ...researchOptions } },
+    body: { kind: 'research', input: { query, ...researchOptions }, ...(json && { output_format: 'json' }) },
     idempotencyKey: reservation?.idempotencyKey ?? randomUUID(),
   });
   if (!initial.snapshot) return requestFailure(json, initial, response?.task ?? task, Boolean(response));

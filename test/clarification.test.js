@@ -26,7 +26,7 @@ for (const run of [runQuestion, runResearch]) {
       const result = await run([query, '--json', '--no-wait', ...(clarify ? ['--clarify'] : [])], { apiKey,
         reserveSubmission: async input => { reserved = input; },
         fetch: async (_, r) => { calls.push(JSON.parse(r.body)); return Response.json(clarify ? pending : running); } });
-      assert.deepEqual(calls, [{ ...(run === runResearch && { kind: 'research' }), input: { query, ...(clarify && { clarify }) } }]);
+      assert.deepEqual(calls, [{ output_format: 'json', ...(run === runResearch && { kind: 'research' }), input: { query, ...(clarify && { clarify }) } }]);
       assert.equal(Boolean(reserved.clarify), clarify);
       assert.equal(JSON.parse(result.stdout).status, clarify ? 'needs_confirmation' : 'running');
     }

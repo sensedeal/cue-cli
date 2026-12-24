@@ -22,7 +22,7 @@ for (const [run, kind] of [[runQuestion, undefined], [runResearch, 'research'], 
             ...(!kind && { resolved_kind: 'search' }) });
         },
       });
-      const body = { input: { query } };
+      const body = { output_format: 'json', input: { query } };
       if (kind) body.kind = kind;
       assert.deepEqual(calls, [['POST', '/api/v1/cue/tasks', body]], query);
       assert.equal(result.exitCode, 0, query);
