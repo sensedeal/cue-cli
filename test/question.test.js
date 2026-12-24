@@ -160,3 +160,28 @@ test('automatic research JSON approval stays on the original task and revision',
   assert.equal(approved.exitCode, 0, approved.stdout);
   assert.deepEqual(calls, [['/api/v1/cue/tasks/' + id + '/confirm', 'POST', { choice_id: 'start', plan_revision: 'rev_1' }]]);
 });
+
+test('question size is decided by the API and a rejection never retries', async () => {
+  const text = '数据'.repeat(45000);
+  for (const run of [runQuestion, runSearch, runResearch]) {
+    const calls = [];
+    const result = await run([text, '--json', '--no-wait'], { apiKey, fetch: async (_, req) => {
+      calls.push(JSON.parse(req.body).input.query);
+      return new Response(null, { status: 413 });
+    } });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0], text);
+    const { error } = JSON.parse(result.stdout);
+    assert.equal(error.code, 'invalid_input');
+    assert.equal(error.retryable, false);
+  }
+});
+
+test('research accepts all distinct choices returned by the service', async () => {
+  const choices = ['first', 'second', 'third'].map(id => ({ id, label: id, scope: 'Example' }));
+  const snapshot = { ...plan, confirmation: { ...plan.confirmation, choices } };
+  const result = await runResearch(['--task', id, '--json', '--no-wait'], {
+    apiKey, fetch: async () => Response.json(snapshot),
+  });
+  assert.deepEqual(JSON.parse(result.stdout).confirmation?.choices, choices);
+});

@@ -79,3 +79,20 @@ test('starts the normal device approval flow when only a legacy local Key is pre
   assert.equal(result.exitCode, 0);
   assert.deepEqual(JSON.parse(result.stdout), pending);
 });
+
+test('keeps reading key metadata until the service ends pagination', async () => {
+  let page = 0;
+  const result = await runLoginKeys(['--json'], {
+    loadCredential: async () => ({ apiKey, source: 'system' }),
+    fetch: async url => {
+      assert.equal(url.searchParams.get('cursor'), page ? String(page) : null);
+      page++;
+      return Response.json({
+        items: [{ id: 'key_' + page, name: null, created_at: null, last_used_at: null }],
+        next_cursor: page < 21 ? String(page) : null,
+      });
+    },
+  });
+  assert.equal(page, 21);
+  assert.equal(JSON.parse(result.stdout).items.length, 21);
+});

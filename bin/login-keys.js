@@ -75,7 +75,7 @@ export async function runLoginKeys(args, { loadCredential, authorize, fetch: req
   const cursors = new Set();
   let cursor;
   try {
-    for (let page = 0; page < 20; page += 1) {
+    for (;;) {
       const url = new URL('keys', apiBase);
       if (cursor) url.searchParams.set('cursor', cursor);
       const response = await request(url, {
@@ -105,5 +105,4 @@ export async function runLoginKeys(args, { loadCredential, authorize, fetch: req
   } catch {
     return failure(json, 1, 'unavailable', 'Cue Key metadata is unavailable.', true);
   }
-  return failure(json, 1, 'response_limit', 'Cue returned too many pages of Key metadata.');
 }
