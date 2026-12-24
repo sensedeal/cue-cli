@@ -56,8 +56,8 @@ function retryAfterMs(value) {
   return Number.isFinite(date) ? Math.max(0, date - Date.now()) : 0;
 }
 
-export async function pollTaskSnapshot(query, snapshot, { waitMs, pollIntervalMs, reportProgress }) {
-  const deadline = performance.now() + waitMs;
+export async function pollTaskSnapshot(query, snapshot, { waitMs, pollIntervalMs, reportProgress, renewOnResponse = false }) {
+  let deadline = performance.now() + waitMs;
   let interval = pollIntervalMs;
   let backoff = 0;
   reportProgress?.(snapshot);
@@ -67,6 +67,7 @@ export async function pollTaskSnapshot(query, snapshot, { waitMs, pollIntervalMs
     if (timeoutMs <= 0) break;
     const current = await query({ task: snapshot.id, timeoutMs });
     if (current.snapshot) {
+      if (renewOnResponse) deadline = performance.now() + waitMs;
       snapshot = current.snapshot;
       interval = pollIntervalMs;
       backoff = 0;

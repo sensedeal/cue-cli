@@ -3,7 +3,7 @@ import { getEventListeners } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 
-import { deliverOperation, operationStatusReader, requestWithSignal } from '../bin/reader-bridge.js';
+import { deliverOperation, operationStatusReader, requestWithSignal, runBridgeSession } from '../bin/reader-bridge.js';
 
 const operationId = 'op_original_reader';
 const processing = { status: 'processing', operation_id: operationId };
@@ -182,4 +182,48 @@ test('checks UTF-8 byte offsets and sizes before combining text with grounding',
   for (const change of [{ decoded_bytes: 1 }, { offset: 1 }, { part: 'grounding' }, { result_id: 'other' }]) {
     await assert.rejects(deliver(change), /chunk/);
   }
+});
+
+test('Bridge progress and repeated processing replies renew idle time across a long parse', async () => {
+  let calls = 0;
+  let closed = false;
+  const client = {
+    async connect() {},
+    async close() { closed = true; },
+    async callTool({ name }, schema, { signal, onprogress, resetTimeoutOnProgress }) {
+      assert.equal(resetTimeoutOnProgress, true);
+      if (name === 'parse') {
+        for (let i = 1; i <= 6; i++) {
+          await delay(50, undefined, { signal });
+          onprogress({ progress: i });
+        }
+      } else {
+        assert.equal(name, 'get_parse_status');
+        await delay(80, undefined, { signal });
+      }
+      return { structuredContent: ++calls === 6 ? complete : processing };
+    },
+  };
+  const result = await runBridgeSession(client, {}, 250, false, async call => {
+    let state = await call('parse', {});
+    while (state.status === 'processing') state = await call('get_parse_status', { operation_id: operationId });
+    return state;
+  });
+  assert.equal(result, complete);
+  assert.equal(closed, true);
+});
+
+test('a silent Bridge ends the wait without calling cancel_parse or submitting again', async () => {
+  const calls = [];
+  const client = {
+    async connect() {},
+    async close() { calls.push('close'); },
+    async callTool({ name }, schema, { signal }) {
+      calls.push(name);
+      await delay(1000, undefined, { signal });
+    },
+  };
+  await assert.rejects(runBridgeSession(client, {}, 30, false,
+    call => call('get_parse_status', { operation_id: operationId })), { name: 'AbortError' });
+  assert.deepEqual(calls, ['get_parse_status', 'close']);
 });
