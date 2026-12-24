@@ -72,7 +72,7 @@ export async function collectAnswers(form, ask) {
 
 function isConfirmation(confirmation) {
   return typeof confirmation?.plan_revision === 'string' && confirmation.plan_revision.length > 0
-    && Array.isArray(confirmation.choices) && confirmation.choices.length > 0 && confirmation.choices.length <= 2
+    && Array.isArray(confirmation.choices) && confirmation.choices.length > 0
     && (confirmation.form == null || (confirmation.choices.length === 1 && validForm(confirmation.form)))
     && confirmation.choices.every(choice => isTaskId(choice?.id)
       && typeof choice.label === 'string' && typeof choice.scope === 'string')
@@ -115,7 +115,7 @@ function requestFailure(json, response, task, confirming = false) {
   if (status === 401 || status === 403) return failure(json, 3, 'invalid_credentials', 'Cue credentials are invalid or have insufficient access.');
   if (status === 402) return failure(json, 1, 'insufficient_credits', 'There are not enough Cue credits to start this research.');
   if (status === 404 && task) return failure(json, 1, 'task_not_found', 'Cue task not found.');
-  if (status === 422) return failure(json, 2, 'invalid_input', 'Cue could not accept this research request.');
+  if (status === 413 || status === 422) return failure(json, 2, 'invalid_input', 'Cue could not accept this research request.');
   if (status === 409 && !confirming) return failure(json, 1, 'idempotency_conflict', 'Cue already received a different request under this submission key.');
   const retryable = status === 408 || status === 429 || status >= 500;
   const resume = task ? ' Check the original task with cue research --task ' + task + '.' : '';
@@ -195,7 +195,7 @@ export async function runResearch(args, {
   const [query] = positionals;
   const responding = json && !task && positionals.length === 0 && typeof readInput === 'function';
   const valid = task === undefined
-    ? positionals.length === 1 && query.trim() && Buffer.byteLength(query) <= 262144
+    ? positionals.length === 1 && query.trim()
     : isTaskId(task) && positionals.length === 0;
   if (!valid && !responding) return failure(json, 2, 'invalid_arguments', 'Enter one research question, a task ID, or a JSON response. Run cue research --help.');
 

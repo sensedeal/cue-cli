@@ -83,7 +83,7 @@ async function askTerminal(prompt, introduction) {
 async function chooseResearchPlan(confirmation) {
   const selection = await askTerminal('Enter a plan number to approve paid research, or press Enter to stop: ',
     showChoices(confirmation));
-  if (/^[12]$/.test(selection)) return confirmation.choices[Number(selection) - 1]?.id;
+  if (/^[1-9]\d*$/.test(selection)) return confirmation.choices[Number(selection) - 1]?.id;
 }
 
 const interactive = process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY && !process.env.CI;

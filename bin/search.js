@@ -75,7 +75,7 @@ async function requestTask(request, apiKey, { task, query, idempotencyKey, timeo
     if (!task && response.status === 409) {
       return { exitCode: 1, code: 'idempotency_conflict', message: 'Cue already received a different request under this submission key.' };
     }
-    if (!task && response.status === 422) {
+    if (!task && (response.status === 413 || response.status === 422)) {
       const data = await response.json().catch(() => undefined);
       if (data?.error?.code === 'clarification_required' && typeof data.error.message === 'string') {
         return { exitCode: 2, code: 'clarification_required', message: data.error.message.replaceAll(apiKey, '[redacted]') };
@@ -148,7 +148,7 @@ export async function runSearch(args, {
   if (help) return { exitCode: 0, stdout: usage };
   const query = positionals[0];
   const valid = task === undefined
-    ? positionals.length === 1 && query.trim() && Buffer.byteLength(query) <= 65535
+    ? positionals.length === 1 && query.trim()
     : isTaskId(task) && positionals.length === 0;
   if (!valid) return failure(json, 2, 'invalid_arguments', 'Enter one Search question or a task ID. Run cue search --help.');
 
