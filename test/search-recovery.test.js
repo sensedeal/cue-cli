@@ -42,6 +42,8 @@ globalThis.fetch = async (url, options) => {
   const unreadable = submit('retry');
   assert.equal(unreadable.status, 1);
   assert.equal(JSON.parse(unreadable.stdout).error.code, 'submission_state_unavailable');
+  assert.match(JSON.parse(unreadable.stdout).error.message, /\(read\)/);
+  assert.ok(!unreadable.stdout.includes(path));
   writeFileSync(path, stored);
 
   const recovered = submit('retry');
@@ -55,4 +57,24 @@ globalThis.fetch = async (url, options) => {
   assert.match(keys[0], /^[a-f0-9-]{36}$/);
   assert.deepEqual(keys.slice(0, 3), Array(3).fill(keys[0]));
   assert.notEqual(keys[3], keys[0]);
+});
+
+test('submission diagnostics identify the stage without echoing paths or exception text', async t => {
+  const { reserveSubmission, submissionFailure } = await import('../bin/task-submission.js');
+  const home = mkdtempSync(join(tmpdir(), 'cue-stage-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  for (const kind of ['reader', 'auto', 'research', 'search']) {
+    writeFileSync(join(home, 'pending-' + kind), 'blocked');
+    await assert.rejects(reserveSubmission({ apiKey: testKey, query: question, kind, env: { CUE_HOME: home } }), e => {
+      const result = submissionFailure(true, e);
+      assert.match(JSON.parse(result.stdout).error.message, /\(directory/);
+      assert.ok(!result.stdout.includes(home));
+      return true;
+    });
+  }
+  const unsafe = { code: testKey, submissionStage: question, message: home };
+  assert.match(submissionFailure(false, unsafe).stderr, /\(unknown\)/);
+  const denied = submissionFailure(true, { code: 'EPERM', submissionStage: 'write', message: home });
+  assert.match(JSON.parse(denied.stdout).error.message, /\(write, EPERM\)/);
+  assert.ok(!denied.stdout.includes(home));
 });

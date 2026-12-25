@@ -1,3 +1,4 @@
+import { submissionFailure } from './task-submission.js';
 import { zh } from './locale.js';
 import { randomUUID } from 'node:crypto';
 import { parseArgs, stripVTControlCharacters } from 'node:util';
@@ -237,8 +238,8 @@ export async function runResearch(args, {
   if (!task && !response && reserveSubmission) {
     try {
       reservation = await reserveSubmission({ apiKey: key, query, kind: 'research', ...researchOptions });
-    } catch {
-      return failure(json, 1, 'submission_state_unavailable', 'Research stopped before submission because Cue could not save the recovery state.', true);
+    } catch (error) {
+      return submissionFailure(json, error);
     }
   }
   const initial = response ? await confirmResearch(send, response) : await send(task ? { task } : {
