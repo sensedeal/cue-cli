@@ -351,8 +351,8 @@ test('keeps unconfirmed operations pending and refuses recovery by another crede
     const { error, ...snapshot } = JSON.parse(pending.stdout);
     assert.deepEqual(snapshot, accepted);
     assert.equal(error.code, 'local_operation_not_confirmed');
-    assert.equal(error.retryable, true);
-    assert.match(error.message, /--task/);
+    assert.equal(error.retryable, false);
+    assert.match(error.message, /Do not resubmit/);
   }
   const foreign = await runReader(args, {
     ...options, apiKey: other, fetch: mockFetch(calls), resumeLocalOperation: stopped, parseLocalFile: stopped,
@@ -531,4 +531,48 @@ test('a local detail refusal keeps the server state without advising a second up
   assert.equal(body.billing, undefined);
   assert.doesNotMatch(body.error.message, /retry|private|Repeat/);
   assert.equal(calls.length, 2);
+});
+
+test('late confirmation remains recoverable after an unconfirmed read', async t => {
+  const { options } = await fixture(t);
+  await interruptBeforeResponse(options);
+  const calls = [];
+  const read = resumeLocalOperation => runReader(['--task', accepted.id, '--json'], {
+    ...options, fetch: mockFetch(calls), parseLocalFile: stopped, resumeLocalOperation,
+  });
+  const pending = await read(async () => {
+    throw Object.assign(new Error(), { code: 'local_operation_not_confirmed' });
+  });
+  assert.equal(JSON.parse(pending.stdout).error.retryable, false);
+  const recovered = await read(async ({ onDiscoveredOperation }) => {
+    await onDiscoveredOperation(operation.operationId);
+    return result;
+  });
+  assert.deepEqual(JSON.parse(recovered.stdout).result, result);
+  assert.deepEqual(calls.map(call => call[0]), ['GET', 'GET']);
+});
+
+test('a local delivery failure keeps the receipt and points to read-only recovery', async t => {
+  const { options } = await fixture(t);
+  const billing = { credits_charged: 1.25 };
+  const first = await runReader(['./resume.pdf', '--json'], {
+    ...options, fetch: mockFetch([]),
+    parseLocalFile: async ({ onOperation }) => {
+      await onOperation(operation);
+      throw Object.assign(new Error(), { code: 'local_bridge_failed', billing });
+    },
+  });
+  const failed = JSON.parse(first.stdout);
+  assert.equal(failed.billing.credits_charged, '1.2500');
+  assert.ok(failed.error.message.includes('cue reader --task ' + accepted.id));
+  const calls = [];
+  const next = await runReader(['--task', accepted.id, '--json'], {
+    ...options, fetch: mockFetch(calls), parseLocalFile: stopped,
+    resumeLocalOperation: async ({ operationId }) => {
+      assert.equal(operationId, operation.operationId);
+      return { ...result, billing };
+    },
+  });
+  assert.deepEqual(JSON.parse(next.stdout).result, result);
+  assert.deepEqual(calls.map(call => call[0]), ['GET']);
 });

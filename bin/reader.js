@@ -142,7 +142,7 @@ function withLocalBilling(snapshot, billing) {
   return withValidatedBilling(snapshot);
 }
 
-function localStop(snapshot, json, error) {
+function localStop(snapshot, json, error, hasBinding = false) {
   const code = error?.code;
   if (code === 'local_operation_expired' || code === 'local_operation_canceled') {
     const status = code === 'local_operation_expired' ? 'expired' : 'canceled';
@@ -155,7 +155,10 @@ function localStop(snapshot, json, error) {
       ? 'The requested detail is unavailable. No alternative was submitted.'
       : 'Bridge could not complete this request. Do not repeat the submission.';
     const receipt = withLocalBilling(snapshot, error.billing);
-    const output = localFailure(receipt, json, code, message, false);
+    const recovery = hasBinding && code === 'local_bridge_failed'
+      ? ' To check the original result on this device, run cue reader --task ' + snapshot.id + '.'
+      : '';
+    const output = localFailure(receipt, json, code, message + recovery, false);
     if (!json && receipt.billing?.status === 'settled') {
       output.stderr += '\n\nCredits charged: ' + receipt.billing.credits_charged;
     }
@@ -277,7 +280,7 @@ export async function runReader(args, {
       } catch (error) {
         if (receiptExpired) return render(initialSnapshot, json);
         if (error?.code === 'local_operation_not_confirmed') {
-          return localFailure(initialSnapshot, json, error.code, 'The original Bridge operation is awaiting confirmation. Run cue reader --task ' + task + ' to check again.');
+          return localFailure(initialSnapshot, json, error.code, 'No local operation is confirmed yet. Stop automatic retries. Do not resubmit the file. If confirmation arrives later, check this task on the original device.', false);
         }
         if (error?.code === 'local_resume_bridge_unsupported') {
           return localFailure(initialSnapshot, json, error.code, 'Use a Cue CLI release whose bundled Reader Bridge supports recovery before the first response, then retry this task.');
@@ -315,7 +318,7 @@ export async function runReader(args, {
       if (error?.code === 'local_recovery_unavailable') {
         return localFailure(snapshot, json, 'local_recovery_unavailable', 'The local Reader recovery record could not be saved.');
       }
-      const stopped = localStop(snapshot, json, error);
+      const stopped = localStop(snapshot, json, error, savedBinding);
       if (stopped) return stopped;
       const resume = savedBinding ? ' Run cue reader --task ' + snapshot.id + ' to resume.' : ' Repeat the same command to retry the original submission.';
       return localFailure(snapshot, json, 'local_parse_unavailable', 'The local Bridge did not deliver a result.' + resume);
