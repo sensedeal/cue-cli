@@ -177,11 +177,17 @@ export function operationStatusReader(call, signal) {
   };
 }
 
+// Some desktop hosts run the CLI via Electron. The SDK does not inherit this
+// flag, so reusing process.execPath without it would start the GUI instead.
+export function bridgeEnvironment(env, parent = process.env) {
+  return parent.ELECTRON_RUN_AS_NODE === '1' ? { ...env, ELECTRON_RUN_AS_NODE: '1' } : env;
+}
+
 async function withBridge({ args, cwd, env, waitMs, discoverOperation }, action) {
   const entry = fileURLToPath(new URL('./dist/index.js', import.meta.resolve('@cueai/omni-reader-mcp/package.json')));
   const transport = new StdioClientTransport({
     command: process.execPath, args: [entry, ...args],
-    cwd, env, stderr: 'ignore', maxBufferSize: 1024 * 1024,
+    cwd, env: bridgeEnvironment(env), stderr: 'ignore', maxBufferSize: 1024 * 1024,
   });
   const client = new Client({ name: 'cue-cli', version: '1.0.0' });
   return runBridgeSession(client, transport, waitMs, discoverOperation, action);

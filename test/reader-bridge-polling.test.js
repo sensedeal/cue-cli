@@ -3,7 +3,7 @@ import { getEventListeners } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 
-import { deliverOperation, operationStatusReader, requestWithSignal, runBridgeSession } from '../bin/reader-bridge.js';
+import { bridgeEnvironment, deliverOperation, operationStatusReader, requestWithSignal, runBridgeSession } from '../bin/reader-bridge.js';
 
 const operationId = 'op_original_reader';
 const processing = { status: 'processing', operation_id: operationId };
@@ -243,5 +243,20 @@ test('uses the Bridge text and bundle size limits before reading an artifact', a
     };
     await assert.rejects(deliver(max), /started artifact read/);
     await assert.rejects(deliver(max + 1), /Invalid Bridge result reference/);
+  }
+});
+
+test('preserves explicit Electron Node mode for both parse and resume without copying the parent environment', () => {
+  const parent = { ELECTRON_RUN_AS_NODE: '1', EXTRA_SETTING: 'parent-only' };
+  for (const env of [
+    { OMNI_CACHE_DIR: 'cache', CUE_LOCAL_SOURCE_PATH: 'sample.pdf', CUE_API_KEY: 'fixture' },
+    { OMNI_CACHE_DIR: 'cache' },
+  ]) {
+    const expected = { ...env };
+    assert.deepEqual(bridgeEnvironment(env, parent), { ...expected, ELECTRON_RUN_AS_NODE: '1' });
+    assert.deepEqual(env, expected);
+    for (const value of [undefined, '', '0']) {
+      assert.deepEqual(bridgeEnvironment(env, { ...parent, ELECTRON_RUN_AS_NODE: value }), expected);
+    }
   }
 });
