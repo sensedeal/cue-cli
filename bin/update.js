@@ -71,7 +71,10 @@ export async function checkUpdate({
 }
 
 function lastResult(current, latest) {
-  return { current, latest: latest ?? null, update_available: isUpgrade(current, latest) };
+  return {
+    current, latest: latest ?? null, update_available: isUpgrade(current, latest),
+    check_status: latest ? 'ok' : 'failed',
+  };
 }
 
 export async function offerUpdate(result, ask, zh, upgrade = install) {

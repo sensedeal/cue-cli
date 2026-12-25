@@ -17,7 +17,7 @@ The CLI includes the Reader Bridge. No separate installation is required.
 
 If `cue reader --task <ID> --no-wait --json` returns `result.availability: "local"` for a completed file, run `cue reader --task <ID>` on the original device with the same account to retrieve the content without uploading again.
 
-If `cue --help` lists `update`, interactive commands check for a newer stable release once a day and ask before updating the global npm installation. Press Enter to skip. Use `cue update` to check now. `cue update --json` reads the daily check without installing. Regular JSON commands never prompt for updates.
+If `cue --help` lists `update`, interactive commands check for a newer stable release once a day and ask before updating the global npm installation. Press Enter to skip. Use `cue update` to check now. `cue update --json` reads the daily check without installing. Only use `update_available` when `check_status=ok`. A status of `failed` means no valid version was retrieved. `checked=false` indicates a cached result. Regular JSON commands never prompt for updates.
 
 ## Sign in
 
