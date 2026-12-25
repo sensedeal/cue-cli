@@ -260,3 +260,14 @@ test('preserves explicit Electron Node mode for both parse and resume without co
     }
   }
 });
+
+test('keeps the receipt if the transport drops during result delivery', async () => {
+  const result = { kind: 'artifact', result_id: 'original', result_bytes: 100 };
+  const billing = { credits_charged: 1.25 };
+  const read = async () => { throw new Error('interrupted'); };
+  await assert.rejects(deliverOperation(read, assert.fail, { ...complete, result, billing }, operationId, 'text'),
+    { code: 'local_bridge_failed', billing });
+  const failure = { operation_id: operationId, status: 'failed', error: { retryable: false }, billing };
+  await assert.rejects(deliverOperation(assert.fail, assert.fail, failure, operationId, 'text'),
+    { code: 'local_bridge_failed', billing });
+});
