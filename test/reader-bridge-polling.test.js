@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { bridgeEnvironment, deliverOperation, operationStatusReader, requestWithSignal, runBridgeSession } from '../bin/reader-bridge.js';
+import { bridgeEnvironment, deliverOperation, operationStatusReader, requestWithSignal, runBridgeSession, withResumeDirectory } from '../bin/reader-bridge.js';
 
 const operationId = 'op_original_reader';
 const processing = { status: 'processing', operation_id: operationId };
@@ -280,4 +283,19 @@ test('an unconfirmed upload yields without blindly polling or losing the operati
   const ready = { ...complete, result: { kind: 'inline', text: 'ok' } };
   const recovered = await deliverOperation(assert.fail, async () => ready, { ...processing, stage: 'parsing' }, operationId, 'text');
   assert.equal(recovered.text, 'ok');
+});
+
+test('resume directory cleanup preserves both results and original Bridge failures', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'reader-cleanup-'));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  assert.equal(await withResumeDirectory(root, () => complete), complete);
+  assert.deepEqual(await readdir(root), []);
+  const denied = () => { throw new Error('host denied deletion'); };
+  const original = new Error('original Bridge error');
+  for (const remove of [denied, async () => denied()]) {
+    assert.equal(await withResumeDirectory(root, async () => complete, remove), complete);
+    await assert.rejects(withResumeDirectory(root, async () => { throw original; }, remove),
+      error => error === original);
+  }
+  assert.equal((await readdir(root)).length, 4);
 });

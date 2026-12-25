@@ -11,7 +11,7 @@ async function atStage(stage, action) {
     return await action();
   } catch (error) {
     if (error?.code === 'ELOCKED') throw error;
-    throw Object.assign(new Error('Credential storage unavailable.'), { stage });
+    throw Object.assign(new Error('Credential storage unavailable.', { cause: error }), { stage });
   }
 }
 
