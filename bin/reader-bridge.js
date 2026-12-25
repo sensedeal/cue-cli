@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdtemp, realpath, rmdir } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -330,8 +330,7 @@ export async function resumeLocalOperation(binding) {
   const temporaryRoot = await realpath(options.temporaryDirectory);
   const fromCache = relative(canonicalRoot, temporaryRoot);
   const tempInsideCache = fromCache !== '..' && !fromCache.startsWith('..' + sep) && !isAbsolute(fromCache);
-  const cwd = await mkdtemp(join(tempInsideCache ? dirname(canonicalRoot) : temporaryRoot, 'cue-reader-resume-'));
-  try {
+  return withResumeDirectory(tempInsideCache ? dirname(canonicalRoot) : temporaryRoot, async cwd => {
     const env = { OMNI_CACHE_DIR: canonicalRoot };
     return await withBridge({ args: scopedArgs(uploadRef), cwd, env, waitMs, discoverOperation }, async (call, readStatus) => {
       const outcome = await readStatus(operationId);
@@ -347,7 +346,16 @@ export async function resumeLocalOperation(binding) {
       await onDiscoveredOperation(discovered);
       return deliverOperation(call, readStatus, outcome, discovered, detail);
     });
+  });
+}
+
+export async function withResumeDirectory(parent, action, remove = rmdir) {
+  const cwd = await mkdtemp(join(parent, 'cue-reader-resume-'));
+  try {
+    return await action(cwd);
   } finally {
-    await rm(cwd, { recursive: true, force: true });
+    // This empty working directory holds no results. A host can deny cleanup
+    // synchronously or asynchronously. Neither should replace the Bridge outcome.
+    try { await remove(cwd); } catch {}
   }
 }

@@ -230,3 +230,35 @@ test('login status reports the store stage without exposing internal errors', as
   assert.ok(!status.stdout.includes(key));
   assert.equal((await runLogin(['--json', '--wait'], options)).exitCode, 2);
 });
+
+test('reports a denied vault write without exposing private exception details or an unusable URL', async () => {
+  const cause = Object.assign(new Error('Platform failure: Unable to obtain authorization for this operation. ' + key), {
+    code: 'GenericFailure',
+  });
+  for (const args of [['--wait'], ['--json']]) {
+    const result = await runLogin(args, {
+      env: { CUE_HOME: '/cue-fixture-simulated-vault' },
+      fetch: async () => Response.json(device),
+      printUrl: () => assert.fail('must not show a link before saving the session'),
+      openVault: async () => ({ access: fn => fn({
+        read: async () => undefined,
+        write: async () => { throw Object.assign(new Error(key), { stage: 'write', cause }); },
+      }) }),
+    });
+    assert.equal(result.exitCode, 3);
+    if (result.stdout) assert.equal(JSON.parse(result.stdout).error.code, 'secure_store_unavailable');
+    assert.match(result.stderr ?? result.stdout, /write, access_denied/);
+    for (const value of [key, device.user_code, device.device_code, 'Platform failure']) {
+      assert.ok(!JSON.stringify(result).includes(value));
+    }
+  }
+});
+
+test('unknown credential exceptions cannot inject diagnostic labels', async () => {
+  const result = await runLogin(['--json'], {
+    env: { CUE_HOME: '/cue-fixture-simulated-vault' },
+    openVault: async () => { throw { stage: key, code: key, cause: { code: key, message: key } }; },
+  });
+  assert.ok(!result.stdout.includes(key));
+  assert.match(JSON.parse(result.stdout).error.message, /\(open\)/);
+});

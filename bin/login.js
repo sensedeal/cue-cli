@@ -102,8 +102,19 @@ function showStatus(result, json) {
 
 function storageError(json, error) {
   const stage = ['profile', 'lock', 'read', 'write', 'clear'].includes(error?.stage) ? error.stage : 'open';
-  const message = zh ? '无法访问系统凭据存储，请检查当前用户权限。' : messages.secure_store_unavailable[1];
-  return failure(json, 3, 'secure_store_unavailable', message + ' (' + stage + ')');
+  // Only report known categories. Native errors can contain paths or credentials.
+  const reason = error?.cause ?? error;
+  const denied = ['EACCES', 'EPERM'].includes(reason?.code)
+    || (reason?.code === 'GenericFailure' && /unable to obtain authorization|access denied/i.test(reason.message));
+  const detail = denied ? 'access_denied'
+    : ['EROFS', 'ENOSPC', 'ENOTDIR', 'ERR_DLOPEN_FAILED', 'GenericFailure'].includes(reason?.code)
+      ? reason.code : '';
+  const message = denied && stage === 'write'
+    ? (zh ? '系统拒绝保存登录信息。请在可访问系统凭据库的终端使用相同配置运行 cue login，然后在原客户端运行 cue login status。'
+      : 'The system denied saving sign-in information. Run cue login in a terminal with access to the credential store using the same profile, then run cue login status in the client.')
+    : (zh ? '无法访问系统凭据存储，请检查当前用户权限。' : messages.secure_store_unavailable[1]);
+  const diagnostic = [stage, detail].filter(Boolean).join(', ');
+  return failure(json, 3, 'secure_store_unavailable', message + ' (' + diagnostic + ')');
 }
 
 async function localStatus(env, openVault, legacy, now, json) {
