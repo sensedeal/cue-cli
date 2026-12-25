@@ -64,3 +64,25 @@ jobs:
           npm install --global --prefix "$RUNNER_TEMP/cue" --ignore-scripts --no-audit --no-fund "./$archive"
           "$RUNNER_TEMP/cue/bin/cue" --version
           "$RUNNER_TEMP/cue/bin/cue" reader --help
+
+  windows-reader:
+    name: Windows Reader and local recovery
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node --test test/reader-bridge-polling.test.js test/reader-resume.test.js
+      - name: Check Windows command shims from the packed CLI
+        run: |
+          $archive = npm pack --silent --ignore-scripts
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm install --global --prefix "$env:RUNNER_TEMP/cue" --ignore-scripts --no-audit --no-fund "./$archive"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/cue/cue.cmd" --version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/cue/cue.cmd" reader --help
