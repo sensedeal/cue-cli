@@ -27,6 +27,8 @@ For a desktop connector, use `cue login --wait` to print the device verification
 
 Use the same private `CUE_HOME` for sign-in, status, tasks and logout. A connector can use its own profile to avoid signing the terminal out. The profile selects a system credential store entry. The calling process must be able to read it.
 
+On hosts that restrict removal of lock directories, connector maintainers can use Node.js 22.13+ with built-in SQLite and set `CUE_STATE_STORE=sqlite` for a new, dedicated absolute `CUE_HOME`. Pass both settings to every command. Keep the same store while tasks are pending. Credentials stay in the system credential store.
+
 Scripts can supply an existing Cue API Key through `CUE_API_KEY` for search, research, Reader, task status, and balance checks. This environment variable takes precedence over your local sign-in. Keep the key out of scripts and version control.
 
 New local uploads with an API Key require a compatible Omni Reader Bridge. Update Cue CLI if the installed Bridge lacks this support. Listing Keys requires device authorization. Run `cue login` in a shell without `CUE_API_KEY` and authorize the same Cue account. If login reuses an ordinary Key from an older configuration, run `cue login keys` to start device authorization and list Key metadata.

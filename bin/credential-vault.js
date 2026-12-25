@@ -1,3 +1,4 @@
+import { stateTransaction } from './managed-state.js';
 import { createHash } from 'node:crypto';
 import { mkdir, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -41,6 +42,14 @@ export async function openCueVault(env, { readOnly = false } = {}) {
   return {
     read,
     async access(action) {
+      const run = () => action({
+        read,
+        write: value => atStage('write', () => entry.setPassword(JSON.stringify(value))),
+        clear: () => atStage('clear', () => entry.deletePassword()),
+      });
+      if (env.CUE_STATE_STORE === 'sqlite') {
+        return stateTransaction(env, run, 'login');
+      }
       const release = await atStage('lock', () => lockfile.lock(directory, {
         lockfilePath: join(directory, '.cue-device-login.lock'),
         stale: 60000,
@@ -48,11 +57,7 @@ export async function openCueVault(env, { readOnly = false } = {}) {
         retries: { retries: 3, minTimeout: 250, maxTimeout: 1000 },
       }));
       try {
-        return await action({
-          read,
-          write: value => atStage('write', () => entry.setPassword(JSON.stringify(value))),
-          clear: () => atStage('clear', () => entry.deletePassword()),
-        });
+        return await run();
       } finally {
         await atStage('lock', release);
       }
