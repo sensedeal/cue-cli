@@ -1,3 +1,4 @@
+import { submissionFailure } from './task-submission.js';
 import { randomUUID } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { failure, isTaskId, requestCueJson } from './api.js';
@@ -35,8 +36,8 @@ export async function runQuestion(args, options = {}) {
   let reservation;
   try {
     reservation = await options.reserveSubmission?.({ apiKey: key, kind: 'auto', query });
-  } catch {
-    return failure(json, 1, 'submission_state_unavailable', 'Could not save recovery state.', true);
+  } catch (error) {
+    return submissionFailure(json, error);
   }
   const reply = await requestCueJson(request, key, 'tasks', {
     body: { input: { query } }, idempotencyKey: reservation?.idempotencyKey ?? randomUUID(),

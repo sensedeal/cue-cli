@@ -1,3 +1,4 @@
+import { submissionFailure } from './task-submission.js';
 import { zh } from './locale.js';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -161,8 +162,8 @@ export async function runSearch(args, {
   if (!task && reserveSubmission) {
     try {
       reservation = await reserveSubmission({ apiKey: key, query });
-    } catch {
-      return failure(json, 1, 'submission_state_unavailable', 'Search stopped before submission because Cue could not save the recovery state.', true);
+    } catch (error) {
+      return submissionFailure(json, error);
     }
   }
   const submission = { task, query, idempotencyKey: task ? undefined : reservation?.idempotencyKey ?? randomUUID() };

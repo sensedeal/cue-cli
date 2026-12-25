@@ -1,3 +1,4 @@
+import { submissionFailure } from './task-submission.js';
 import { zh } from './locale.js';
 import { randomUUID } from 'node:crypto';
 import { parseArgs, stripVTControlCharacters } from 'node:util';
@@ -245,8 +246,8 @@ export async function runReader(args, {
     try {
       const query = isLocal ? ['local', file.path, file.identity, localDetail] : input;
       reservation = await reserveSubmission({ apiKey: key, query: JSON.stringify(query), kind: 'reader' });
-    } catch {
-      return failure(json, 1, 'submission_state_unavailable', 'Reader stopped before submission because Cue could not save the recovery state.', true);
+    } catch (error) {
+      return submissionFailure(json, error);
     }
   }
   const idempotencyKey = task ? undefined : reservation?.idempotencyKey ?? randomUUID();
