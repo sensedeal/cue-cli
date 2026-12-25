@@ -23,6 +23,10 @@ If `cue --help` lists `update`, interactive commands check for a newer stable re
 
 Run `cue login`, then scan the QR code or open the link in your terminal to authorize your device. If a new search, research, or content parsing task requires authorization, the CLI starts the sign-in flow automatically.
 
+For a desktop connector, use `cue login --wait` to print the device verification URL and wait for approval in one process. Use `cue login status --json` to check for a locally configured credential without opening a browser or making a network request. A configured credential has not necessarily been verified by the server. Run `cue login logout` to revoke this profile's device credential and clear pending sign-in. Independent API Keys are unchanged.
+
+Use the same private `CUE_HOME` for sign-in, status, tasks and logout. A connector can use its own profile to avoid signing the terminal out. The profile selects a system credential store entry. The calling process must be able to read it.
+
 Scripts can supply an existing Cue API Key through `CUE_API_KEY` for search, research, Reader, task status, and balance checks. This environment variable takes precedence over your local sign-in. Keep the key out of scripts and version control.
 
 New local uploads with an API Key require a compatible Omni Reader Bridge. Update Cue CLI if the installed Bridge lacks this support. Listing Keys requires device authorization. Run `cue login` in a shell without `CUE_API_KEY` and authorize the same Cue account. If login reuses an ordinary Key from an older configuration, run `cue login keys` to start device authorization and list Key metadata.
@@ -68,6 +72,7 @@ Use `cue credit usage --task "$ID" --json` to check the original charge. An unav
 ```sh
 cue --help
 cue login --help
+cue login status --json
 cue login keys --help
 cue search --help
 cue research --help

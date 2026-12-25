@@ -137,3 +137,96 @@ for (const { ttl, code, message, tokenPolls } of [
     else assert.equal(saved, undefined);
   });
 }
+
+function deviceFixture() {
+  let saved;
+  let time = 100;
+  const calls = [];
+  const urls = [];
+  const store = {
+    read: async () => saved,
+    write: async state => { saved = structuredClone(state); },
+    clear: async () => { saved = undefined; },
+  };
+  const options = {
+    env: { CUE_HOME: '/cue-fixture-simulated-vault' },
+    now: () => time, wait: async ms => { time += ms; },
+    printUrl: url => urls.push(url),
+    openVault: async () => ({ read: store.read, access: action => action(store) }),
+    fetch: async (url, request) => {
+      calls.push(url.pathname);
+      if (url.pathname.endsWith('/code')) return Response.json(device);
+      if (url.pathname.endsWith('/token')) {
+        return Response.json({ access_token: key, scope: 'cue:task', token_type: 'Bearer', expires_in: 60 });
+      }
+      assert.equal(url.href, 'https://cuecue.cn/a/api/cli/device/revoke');
+      assert.equal(request.redirect, 'error');
+      assert.deepEqual(JSON.parse(request.body), { token: key });
+      return Response.json({});
+    },
+  };
+  return { calls, urls, options, store };
+}
+
+test('wait authorizes once, status only reads, logout revokes the same device once', async () => {
+  const { options, urls, calls } = deviceFixture();
+  const login = await runLogin(['--wait'], options);
+  assert.equal(login.exitCode, 0);
+  assert.deepEqual(urls, [device.verification_uri_complete]);
+  assert.ok(!JSON.stringify(login).includes(key));
+  for (let i = 0; i < 2; i++) {
+    const status = await runLogin(['status', '--json'], options);
+    assert.deepEqual(JSON.parse(status.stdout), { status: 'configured', credential_source: 'system' });
+  }
+  for (let i = 0; i < 2; i++) {
+    const logout = await runLogin(['logout', '--json'], options);
+    assert.deepEqual(JSON.parse(logout.stdout), { status: 'signed_out' });
+  }
+  assert.equal((await runLogin(['status'], options)).exitCode, 3);
+  assert.deepEqual(calls, ['code', 'token', 'revoke'].map(x => '/a/api/cli/device/' + x));
+});
+
+test('logout while waiting does not poll the canceled session or create another authorization', async () => {
+  const { options, calls } = deviceFixture();
+  const wait = async () => {
+    const status = await runLogin(['status', '--json'], options);
+    assert.equal(status.exitCode, 3);
+    assert.equal(JSON.parse(status.stdout).error.code, 'authorization_pending');
+    assert.ok(!status.stdout.includes(device.user_code));
+    await runLogin(['logout'], options);
+  };
+  const result = await runLogin(['--wait'], { ...options, wait });
+  assert.equal(result.exitCode, 1);
+  assert.deepEqual(calls, ['/a/api/cli/device/code']);
+});
+
+test('a network failure keeps the original device credential for revocation retry', async () => {
+  const { options, store } = deviceFixture();
+  await runLogin(['--wait'], options);
+  const failed = await runLogin(['logout', '--json'], { ...options, fetch: async () => { throw new Error(key); } });
+  assert.equal(JSON.parse(failed.stdout).error.code, 'revocation_failed');
+  assert.ok(!failed.stdout.includes(key));
+  assert.equal((await store.read()).apiKey, key);
+  assert.equal((await runLogin(['logout'], options)).exitCode, 0);
+});
+
+test('external API keys are neither revoked nor printed', async () => {
+  const { calls, options } = deviceFixture();
+  options.env.CUE_API_KEY = 'synthetic-user-key';
+  const first = await runLogin(['status', '--json'], options);
+  assert.equal(JSON.parse(first.stdout).credential_source, 'explicit');
+  assert.equal((await runLogin(['logout'], options)).exitCode, 0);
+  assert.deepEqual(await runLogin(['status', '--json'], options), first);
+  assert.deepEqual(calls, []);
+});
+
+test('login status reports the store stage without exposing internal errors', async () => {
+  const { options } = deviceFixture();
+  options.openVault = async () => ({ read: async () => { throw Object.assign(new Error(key), { stage: 'read' }); } });
+  const status = await runLogin(['status', '--json'], options);
+  assert.equal(status.exitCode, 3);
+  assert.match(status.stdout, /secure_store_unavailable/);
+  assert.match(status.stdout, /\(read\)/);
+  assert.ok(!status.stdout.includes(key));
+  assert.equal((await runLogin(['--json', '--wait'], options)).exitCode, 2);
+});

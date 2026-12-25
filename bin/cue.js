@@ -131,7 +131,8 @@ if (args[0] === 'update') {
   } : undefined;
   const keysRequested = args[0] === 'login' && args[1] === 'keys';
   const command = keysRequested ? runLoginKeys : Object.hasOwn(commands, args[0]) ? commands[args[0]] : runQuestion;
-  const check = interactive && !args.some(arg => ['--json', '--no-wait', '--help', '-h'].includes(arg))
+  const sessionCommand = args[0] === 'login' && (['status', 'logout'].includes(args[1]) || args.includes('--wait'));
+  const check = interactive && !sessionCommand && !args.some(arg => ['--json', '--no-wait', '--help', '-h'].includes(arg))
     ? checkUpdate().catch(() => undefined) : undefined;
   const result = await command(command === runQuestion ? args : args.slice(keysRequested ? 2 : 1), {
     loadCredential: () => loadRuntimeCueCredential(process.env),

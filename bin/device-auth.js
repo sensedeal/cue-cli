@@ -112,3 +112,9 @@ export async function pollDeviceAuthorization(session, { fetch: request = global
   }
   return { status: 'unavailable' };
 }
+
+export async function revokeDeviceKey(token, request) {
+  if (!isCredential(token, 'skcue_')) return false;
+  const response = await post(request, new URL('/a/api/cli/device/revoke', apiBase), { token });
+  return response.status === 200 && response.data?.constructor === Object;
+}

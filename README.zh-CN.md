@@ -23,6 +23,10 @@ Cue CLI 随包安装 Reader Bridge，无需单独安装。
 
 运行 `cue login`，按终端提示扫描二维码或打开链接，完成设备授权。发起新的数据快查、深度调研或内容解析任务时，如果需要设备授权，CLI 也会自动发起登录。
 
+桌面连接器可用 `cue login --wait` 输出设备授权链接，并在同一进程等待用户确认。`cue login status --json` 仅读取本地凭据状态，不打开浏览器或访问网络。已配置不代表服务端验证通过。`cue login logout` 撤销当前配置的设备凭据并清除待完成的登录，保留独立 API Key。
+
+连接器可以使用单独的 `CUE_HOME`，避免解绑时影响终端登录。登录、查状态、执行任务和解绑必须使用同一配置目录。设备凭据保存在系统凭据库中，执行任务的进程也需要有读取权限。
+
 脚本可以通过环境变量 `CUE_API_KEY` 为数据快查、深度调研、内容解析、任务续查和余额查询提供已有的 Cue API Key。该变量优先于本机登录。请勿把密钥写入脚本或提交到仓库。
 
 使用 API Key 新上传本地文件需要兼容的 Omni Reader Bridge。如果当前 Bridge 不支持，请升级 Cue CLI。查询 Key 列表需要设备授权。请在未设置 `CUE_API_KEY` 的终端中运行 `cue login`，用原账号授权。如果登录时沿用了旧版配置中的普通 Key，运行 `cue login keys` 即可发起设备授权并查看 Key 列表。
@@ -68,6 +72,7 @@ cue reader --task "$ID" --json
 ```sh
 cue --help
 cue login --help
+cue login status --json
 cue login keys --help
 cue search --help
 cue research --help

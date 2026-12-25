@@ -441,3 +441,43 @@ test('reports expiry without releasing an original submission key or allocating 
   assert.equal(error.code, 'reader_upload_expired');
   assert.equal(error.retryable, false);
 });
+
+test('reuses device approval for a local PDF without another login', async t => {
+  const { runLogin } = await import('../bin/login.js');
+  const { loadRuntimeCueCredential } = await import('../bin/credential-vault.js');
+  const { cwd, path } = await fixture(t);
+  const env = { CUE_HOME: join(cwd, 'profile') };
+  let saved;
+  let time = Date.now();
+  const read = async () => saved;
+  const openVault = async () => ({ read, access: action => action({
+    read, write: async next => { saved = structuredClone(next); },
+  }) });
+  const authCalls = [];
+  const authorization = await runLogin(['--wait'], {
+    env, openVault, now: () => time, wait: async ms => { time += ms; },
+    printUrl: url => assert.equal(url, 'https://cuecue.cn/a/device?user_code=ABCD-2345'),
+    fetch: async url => {
+      authCalls.push(url.pathname);
+      if (url.pathname.endsWith('/code')) return Response.json({
+        device_code: 'cue_synthetic', user_code: 'ABCD-2345', verification_uri: 'https://cuecue.cn/a/device',
+        verification_uri_complete: 'https://cuecue.cn/a/device?user_code=ABCD-2345',
+        token_endpoint: 'https://cuecue.cn/a/api/cli/device/token', expires_in: 120, interval: 1,
+      });
+      return Response.json({ access_token: apiKey, expires_in: 600, token_type: 'Bearer', scope: 'cue:task' });
+    },
+  });
+  assert.equal(authorization.exitCode, 0);
+  const calls = [];
+  const response = await runReader([path, '--json'], {
+    cwd, env, authorize: stopped, loadCredential: () => loadRuntimeCueCredential(env, openVault),
+    fetch: mockControl(calls), parseLocalFile: async input => {
+      assert.equal(input.apiKey, apiKey);
+      assert.equal(input.path, path);
+      return parsed;
+    },
+  });
+  assert.deepEqual(JSON.parse(response.stdout).result, parsed);
+  assert.deepEqual(authCalls, ['/a/api/cli/device/code', '/a/api/cli/device/token']);
+  assert.deepEqual(calls.map(call => call[1]), [uploadPath, taskPath]);
+});
