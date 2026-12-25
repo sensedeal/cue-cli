@@ -22,12 +22,24 @@ test('checks share the daily cache, including failed lookups, with explicit refr
     return '2.1.0';
   };
   const check = (now, force) => checkUpdate({ current: '2.0.0', dir, now, force, lookup });
-  assert.deepEqual(await check(0), { current: '2.0.0', latest: '2.1.0', checked: true, update_available: true });
+  assert.deepEqual(await check(0), { current: '2.0.0', latest: '2.1.0', checked: true, update_available: true, check_status: 'ok' });
   assert.equal((await check(86399999)).checked, false);
   assert.equal((await check(86400000)).latest, null);
-  assert.equal((await check(86400001)).checked, false);
+  assert.deepEqual(await check(86400001), {
+    current: '2.0.0', latest: null, checked: false, update_available: false, check_status: 'failed',
+  });
   assert.equal((await check(86400002, true)).latest, '2.1.0');
   assert.equal(calls, 3);
+});
+
+test('an up-to-date install is distinct from an unavailable registry', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'cue-current-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  for (const latest of ['2.0.4', 'invalid']) {
+    const result = await checkUpdate({ current: '2.0.4', dir, force: true, lookup: async () => latest });
+    assert.equal(result.update_available, false);
+    assert.equal(result.check_status, latest === '2.0.4' ? 'ok' : 'failed');
+  }
 });
 
 test('the offered version is installed only with an explicit yes', async () => {
