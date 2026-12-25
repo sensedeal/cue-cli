@@ -17,9 +17,10 @@ export async function stateTransaction(env, action, name = 'tasks') {
   const db = new DatabaseSync(join(root, name + '.sqlite'));
   try {
     // A persistent journal avoids deleting lock files, including on commit.
+    db.exec('PRAGMA busy_timeout=200');
     for (let attempt = 0; ; attempt++) {
       try {
-        db.exec('PRAGMA journal_mode=PERSIST; BEGIN IMMEDIATE');
+        db.exec('PRAGMA journal_mode=PERSIST; BEGIN EXCLUSIVE');
         break;
       } catch (error) {
         if (error.errcode !== 5 || attempt >= 5) throw error;

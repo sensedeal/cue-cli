@@ -27,10 +27,11 @@ test('isolated profile keeps recovery across processes and late confirmations', 
     console.log(entry.idempotencyKey);`;
   const submit = () => new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ['--input-type=module', '-e', source]);
-    let out = '';
+    let out = '', diagnostic = '';
+    child.stderr.on('data', data => { diagnostic += data; });
     child.stdout.on('data', data => { out += data; });
     child.on('error', reject);
-    child.on('close', code => code ? reject(new Error('child failed: ' + code)) : resolve(out.trim()));
+    child.on('close', code => code ? reject(new Error('child failed: ' + code + ' ' + diagnostic)) : resolve(out.trim()));
   });
   const ids = await Promise.all([submit(), submit(), submit()]);
   const first = await reserveSubmission(input);
