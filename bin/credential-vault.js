@@ -5,39 +5,56 @@ import { join } from 'node:path';
 import { apiBase } from './api.js';
 import { cueConfigDir, isCueEnvironmentSupported, loadCueCredential } from './credentials.js';
 
-export async function openCueVault(env) {
+async function atStage(stage, action) {
+  try {
+    return await action();
+  } catch (error) {
+    if (error?.code === 'ELOCKED') throw error;
+    throw Object.assign(new Error('Credential storage unavailable.'), { stage });
+  }
+}
+
+export async function openCueVault(env, { readOnly = false } = {}) {
+  const dir = cueConfigDir(env);
+  const directory = await atStage('profile', async () => {
+    if (!readOnly) await mkdir(dir, { recursive: true, mode: 0o700 });
+    try {
+      return await realpath(dir);
+    } catch (error) {
+      if (readOnly && error.code === 'ENOENT') return undefined;
+      throw error;
+    }
+  });
+  if (!directory) return { read: async () => undefined };
   const [{ AsyncEntry }, { default: lockfile }] = await Promise.all([
     import('@napi-rs/keyring'),
     import('proper-lockfile'),
   ]);
-  const dir = cueConfigDir(env);
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  const directory = await realpath(dir);
   const profile = createHash('sha256').update(JSON.stringify([apiBase, directory])).digest('hex');
   const entry = new AsyncEntry('Cue CLI', profile, { linux: { store: 'secret-service' } });
 
-  const read = async () => {
+  const read = () => atStage('read', async () => {
     const password = await entry.getPassword();
     return password ? JSON.parse(password) : undefined;
-  };
+  });
 
   return {
     read,
     async access(action) {
-      const release = await lockfile.lock(directory, {
+      const release = await atStage('lock', () => lockfile.lock(directory, {
         lockfilePath: join(directory, '.cue-device-login.lock'),
         stale: 60000,
         update: 15000,
         retries: { retries: 3, minTimeout: 250, maxTimeout: 1000 },
-      });
+      }));
       try {
         return await action({
           read,
-          write: value => entry.setPassword(JSON.stringify(value)),
-          clear: () => entry.deletePassword(),
+          write: value => atStage('write', () => entry.setPassword(JSON.stringify(value))),
+          clear: () => atStage('clear', () => entry.deletePassword()),
         });
       } finally {
-        await release();
+        await atStage('lock', release);
       }
     },
   };

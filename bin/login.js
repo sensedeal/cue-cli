@@ -7,19 +7,32 @@ import { failure } from './api.js';
 import { loadRuntimeCueCredential, openCueVault, usableDeviceCredential } from './credential-vault.js';
 import { loadCueCredential } from './credentials.js';
 import { runCredit } from './credit.js';
-import { describeDeviceAuthorization, pollDeviceAuthorization, startDeviceAuthorization } from './device-auth.js';
+import { describeDeviceAuthorization, pollDeviceAuthorization, revokeDeviceKey, startDeviceAuthorization } from './device-auth.js';
 
 const usage = zh ? `用法:
   cue login [--json]
+  cue login --wait
+  cue login status [--json]
+  cue login logout [--json]
   cue login keys [--json]
 
 运行 cue login，扫码或打开链接授权。脚本可使用环境变量 CUE_API_KEY。
+status  只读检查本地登录态。
+logout  撤销当前配置的设备凭据，保留独立 API Key。
+--wait  输出授权链接并等待授权完成。
 --json 返回授权状态。授权后再次运行 cue login --json 完成登录。
 -h, --help  显示帮助。` : `Usage:
   cue login [--json]
+  cue login --wait
+  cue login status [--json]
+  cue login logout [--json]
   cue login keys [--json]
 
+  status      Check local credentials without starting sign-in.
+  logout      Revoke this profile’s device credential. Keep independent API Keys.
+
 Options:
+  --wait      Print the verification URL and wait for approval.
   -h, --help  Show this help.
   --json      Return one status object. Run cue login --json again after approving.`;
 
@@ -38,8 +51,11 @@ async function validateCredential(apiKey, source, request) {
   return { status: 'error', error: JSON.parse(result.stdout).error, exitCode: result.exitCode };
 }
 
-async function stepLogin({ read, write, clear }, legacy, request, now) {
+async function stepLogin({ read, write, clear }, legacy, request, now, interactionId) {
   const current = await read();
+  if (interactionId && !current?.apiKey && current?.interactionId !== interactionId) {
+    return { status: 'invalid_grant' };
+  }
   if (usableDeviceCredential(current, now())) {
     const validated = await validateCredential(current.apiKey, 'system', request);
     if (validated.error?.code !== 'invalid_credentials') return validated;
@@ -84,47 +100,94 @@ function showStatus(result, json) {
   return failure(json, exitCode, result.status, message, result.status === 'unavailable');
 }
 
+function storageError(json, error) {
+  const stage = ['profile', 'lock', 'read', 'write', 'clear'].includes(error?.stage) ? error.stage : 'open';
+  const message = zh ? '无法访问系统凭据存储，请检查当前用户权限。' : messages.secure_store_unavailable[1];
+  return failure(json, 3, 'secure_store_unavailable', message + ' (' + stage + ')');
+}
+
+async function localStatus(env, openVault, legacy, now, json) {
+  let source;
+  if (!env.CUE_API_KEY?.trim()) {
+    try {
+      const vault = await openVault(env, { readOnly: true });
+      const state = await vault.read();
+      if (usableDeviceCredential(state, now())) source = 'system';
+      else if (state?.apiKey || (state?.session && !legacy.apiKey)) {
+        const pending = state.session?.expiresAt > now();
+        return failure(json, 3, pending ? 'authorization_pending' : 'expired_token',
+          pending ? 'Waiting for device approval.' : messages.expired_token[1]);
+      }
+    } catch (error) {
+      if (!legacy.apiKey) return storageError(json, error);
+    }
+  }
+  source ??= legacy.source;
+  if (!source) return failure(json, 3, legacy.error.code, legacy.error.message);
+  const message = zh ? '本地凭据已配置。' : 'Local credential configured.';
+  return { exitCode: 0, stdout: json ? JSON.stringify({ status: 'configured', credential_source: source }) : message };
+}
+
+async function logout(vault, request, json) {
+  return vault.access(async ({ read, clear }) => {
+    const state = await read();
+    if (state?.apiKey && !await revokeDeviceKey(state.apiKey, request)) {
+      return failure(json, 1, 'revocation_failed', 'Device sign-out was not confirmed. Retry cue login logout.', true);
+    }
+    if (state) await clear();
+    const message = zh ? '设备授权已解除，独立 API Key 不受影响。' : 'Device signed out. Independent API Keys are unchanged.';
+    return { exitCode: 0, stdout: json ? JSON.stringify({ status: 'signed_out' }) : message };
+  });
+}
+
 export async function runLogin(args, {
   env = process.env, openVault = openCueVault, fetch: request = globalThis.fetch, now = Date.now, wait = delay,
-  onPending, deviceOnly = false,
+  onPending, deviceOnly = false, printUrl = url => console.log(url),
 } = {}) {
+  const subcommand = ['status', 'logout'].includes(args[0]) ? args[0] : undefined;
+  if (subcommand) args = args.slice(1);
   let values;
   try {
-    ({ values } = parseArgs({ args, options: { help: { type: 'boolean', short: 'h' }, json: { type: 'boolean' } } }));
+    ({ values } = parseArgs({ args, options: { wait: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, json: { type: 'boolean' } } }));
   } catch {
     return failure(args.includes('--json'), 2, 'invalid_arguments', 'Invalid options. Run cue login --help.');
   }
   const { help, json } = values;
   if (help) return { exitCode: 0, stdout: usage };
 
+  if (values.wait && (json || subcommand)) {
+    return failure(json, 2, 'invalid_arguments', 'Use cue login --wait by itself.');
+  }
+  if (values.wait) onPending = pending => printUrl(pending.verification_url);
   const legacy = loadCueCredential(env);
-  if (env.CUE_API_KEY?.trim()) {
+  if (legacy.error?.code === 'unsupported_api_environment') {
+    return failure(json, 3, legacy.error.code, legacy.error.message);
+  }
+  if (subcommand === 'status') return localStatus(env, openVault, legacy, now, json);
+  if (subcommand !== 'logout' && env.CUE_API_KEY?.trim()) {
     if (legacy.error?.code === 'legacy_oauth_requires_login') {
       return failure(json, 3, legacy.error.code, 'Remove the older OAuth token from CUE_API_KEY, then run cue login.');
     }
     if (legacy.error) return failure(json, 3, legacy.error.code, legacy.error.message);
     return showStatus(await validateCredential(legacy.apiKey, 'explicit', request), json);
   }
-  if (legacy.error?.code === 'unsupported_api_environment') {
-    return failure(json, 3, legacy.error.code, legacy.error.message);
-  }
-
   let vault;
   try {
     vault = await openVault(env);
-  } catch {
-    if (legacy.apiKey && !deviceOnly) return showStatus(await validateCredential(legacy.apiKey, 'legacy', request), json);
-    return showStatus({ status: 'secure_store_unavailable' }, json);
+  } catch (error) {
+    if (!subcommand && legacy.apiKey && !deviceOnly) return showStatus(await validateCredential(legacy.apiKey, 'legacy', request), json);
+    return storageError(json, error);
   }
   try {
-    const step = () => vault.access(store => stepLogin(store, deviceOnly ? {} : legacy, request, now));
+    if (subcommand === 'logout') return await logout(vault, request, json);
+    const step = id => vault.access(store => stepLogin(store, deviceOnly ? {} : legacy, request, now, id));
     let result = await step();
     if (result.status === 'authorization_pending' && !json && onPending) {
       onPending(describeDeviceAuthorization(result.session));
       while (result.status === 'authorization_pending') {
         const next = Math.min(result.session.nextPollAt, result.session.expiresAt);
         await wait(Math.max(0, next - now()));
-        result = await step();
+        result = await step(result.interactionId);
       }
     }
     return showStatus(result, json);
@@ -132,7 +195,7 @@ export async function runLogin(args, {
     if (error?.code === 'ELOCKED') {
       return failure(json, 1, 'login_busy', 'Cue is already checking this authorization. Run cue login again shortly.', true);
     }
-    return showStatus({ status: 'secure_store_unavailable' }, json);
+    return storageError(json, error);
   }
 }
 
