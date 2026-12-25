@@ -566,6 +566,16 @@ test('a local delivery failure keeps the receipt and points to read-only recover
   assert.equal(failed.billing.credits_charged, '1.2500');
   assert.ok(failed.error.message.includes('cue reader --task ' + accepted.id));
   const calls = [];
+  const retry = await runReader(['--task', accepted.id, '--json'], {
+    ...options, fetch: mockFetch(calls), parseLocalFile: stopped,
+    resumeLocalOperation: async () => {
+      throw Object.assign(new Error(), { code: 'local_bridge_failed', billing });
+    },
+  });
+  const repeated = JSON.parse(retry.stdout);
+  assert.equal(repeated.error.code, 'local_bridge_failed');
+  assert.equal(repeated.billing.credits_charged, '1.2500');
+  assert.ok(repeated.error.message.includes('cue reader --task ' + accepted.id));
   const next = await runReader(['--task', accepted.id, '--json'], {
     ...options, fetch: mockFetch(calls), parseLocalFile: stopped,
     resumeLocalOperation: async ({ operationId }) => {
@@ -574,7 +584,7 @@ test('a local delivery failure keeps the receipt and points to read-only recover
     },
   });
   assert.deepEqual(JSON.parse(next.stdout).result, result);
-  assert.deepEqual(calls.map(call => call[0]), ['GET']);
+  assert.deepEqual(calls.map(call => call[0]), ['GET', 'GET']);
 });
 
 test('managed PDF submission and recovery need no disposable locks or local deletes', {

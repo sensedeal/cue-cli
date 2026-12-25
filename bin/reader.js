@@ -290,7 +290,7 @@ export async function runReader(args, {
         if (error?.code === 'local_resume_bridge_unsupported') {
           return localFailure(initialSnapshot, json, error.code, 'Use a Cue CLI release whose bundled Reader Bridge supports recovery before the first response, then retry this task.');
         }
-        const stopped = localStop(initialSnapshot, json, error);
+        const stopped = localStop(initialSnapshot, json, error, true);
         if (stopped) return stopped;
         return localFailure(initialSnapshot, json, 'local_resume_unavailable', 'The original Bridge operation could not deliver a result.');
       }
