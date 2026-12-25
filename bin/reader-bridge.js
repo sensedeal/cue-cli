@@ -244,6 +244,9 @@ export async function deliverOperation(call, readStatus, outcome, operationId, d
     }
     if (outcome.operation_id !== operationId) throw new Error('Bridge returned a different operation.');
     if (outcome.status !== 'processing') break;
+    if (outcome.stage === 'upload_unconfirmed') {
+      throw Object.assign(new Error('Upload not confirmed.'), { code: 'local_upload_unconfirmed' });
+    }
     outcome = await readStatus(operationId);
   }
   if (outcome.status === 'expired' || outcome.status === 'canceled') {

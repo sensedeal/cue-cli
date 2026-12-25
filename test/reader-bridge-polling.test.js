@@ -271,3 +271,12 @@ test('keeps the receipt if the transport drops during result delivery', async ()
   await assert.rejects(deliverOperation(assert.fail, assert.fail, failure, operationId, 'text'),
     { code: 'local_bridge_failed', billing });
 });
+
+test('an unconfirmed upload yields without blindly polling or losing the operation', async () => {
+  const pending = { ...processing, stage: 'upload_unconfirmed' };
+  await assert.rejects(deliverOperation(assert.fail, assert.fail, pending, operationId, 'layout'),
+    { code: 'local_upload_unconfirmed' });
+  const ready = { ...complete, result: { kind: 'inline', text: 'ok' } };
+  const recovered = await deliverOperation(assert.fail, async () => ready, { ...processing, stage: 'parsing' }, operationId, 'text');
+  assert.equal(recovered.text, 'ok');
+});

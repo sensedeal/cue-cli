@@ -144,6 +144,10 @@ function withLocalBilling(snapshot, billing) {
 
 function localStop(snapshot, json, error, hasBinding = false) {
   const code = error?.code;
+  if (code === 'local_upload_unconfirmed') {
+    return localFailure(snapshot, json, code,
+      'Upload is not confirmed. Do not resubmit the file. If the original upload completes, use cue reader --task ' + snapshot.id + ' on this device.', false);
+  }
   if (code === 'local_operation_expired' || code === 'local_operation_canceled') {
     const status = code === 'local_operation_expired' ? 'expired' : 'canceled';
     const message = 'Reader task ' + snapshot.id + ': the original Bridge operation ' + status + '.';
