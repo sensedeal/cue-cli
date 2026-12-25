@@ -1,3 +1,4 @@
+import { reserveManaged } from './managed-state.js';
 import { createHmac, randomUUID } from 'node:crypto';
 import { lstat, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -34,8 +35,9 @@ export async function writePrivateRecord(path, value) {
       await file.close();
     }
     await rename(temp, path);
-  } finally {
-    await rm(temp, { force: true });
+  } catch (error) {
+    await rm(temp, { force: true }).catch(() => {});
+    throw error;
   }
 }
 
@@ -68,13 +70,17 @@ export async function reserveSubmission({ apiKey, query, kind = 'search', clarif
   let stage = 'directory';
   let path, access, idempotencyKey;
   try {
-    await mkdir(directory, { mode: 0o700, recursive: true });
-    if (!(await lstat(directory)).isDirectory()) throw new Error('Invalid submission state directory.');
-
     const identity = [apiBase, kind, query];
     if (buddy_name) identity.push({ buddy_name });
     else if (clarify) identity.push(true);
     const fingerprint = createHmac('sha256', apiKey).update(JSON.stringify(identity)).digest('hex');
+    if (env.CUE_STATE_STORE === 'sqlite') {
+      stage = 'write';
+      return await reserveManaged(env, fingerprint, randomUUID());
+    }
+    await mkdir(directory, { mode: 0o700, recursive: true });
+    if (!(await lstat(directory)).isDirectory()) throw new Error('Invalid submission state directory.');
+
     path = join(directory, `${fingerprint}.key`);
     access = action => withSubmissionLock(path, action);
 

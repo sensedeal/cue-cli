@@ -1,3 +1,4 @@
+import { stateTransaction } from './managed-state.js';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open } from 'node:fs/promises';
@@ -73,7 +74,7 @@ export async function rememberReaderOperation(apiKey, env, { taskId, uploadRef, 
   const binding = { taskId, uploadRef, detail, operationId, cacheMode, cacheId };
   if (!validBinding(binding, taskId)) throw new Error('Invalid Reader operation binding.');
   const path = await bindingPath(apiKey, taskId, env, true);
-  await withSubmissionLock(path, async () => {
+  const update = async () => {
     const previous = await readBinding(path, apiKey, taskId);
     const mac = signed(apiKey, 'binding', binding);
     if (previous) {
@@ -84,5 +85,7 @@ export async function rememberReaderOperation(apiKey, env, { taskId, uploadRef, 
       if (previous.operationId !== null) throw new Error('Reader operation binding already exists.');
     }
     await writePrivateRecord(path, JSON.stringify({ binding, mac }) + '\n');
-  });
+  };
+  if (env.CUE_STATE_STORE === 'sqlite') return stateTransaction(env, update);
+  return withSubmissionLock(path, update);
 }

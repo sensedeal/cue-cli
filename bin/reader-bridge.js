@@ -155,7 +155,11 @@ export function operationStatusReader(call, signal) {
     const args = operationId === null ? { wait_ms: 10000 } : { operation_id: operationId, wait_ms: 10000 };
     while (true) {
       const waitMs = Math.ceil(nextRequestAt - performance.now());
-      if (waitMs > 0) await delay(waitMs, undefined, { signal });
+      if (waitMs > 0) {
+        await delay(waitMs, undefined, { signal });
+        // Windows timers can wake before the requested polling deadline.
+        continue;
+      }
       signal.throwIfAborted();
       const startedAt = performance.now();
       const outcome = await call('get_parse_status', args);

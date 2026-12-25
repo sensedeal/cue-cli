@@ -576,3 +576,48 @@ test('a local delivery failure keeps the receipt and points to read-only recover
   assert.deepEqual(JSON.parse(next.stdout).result, result);
   assert.deepEqual(calls.map(call => call[0]), ['GET']);
 });
+
+test('managed PDF submission and recovery need no disposable locks or local deletes', {
+  skip: !process.getBuiltinModule?.('node:sqlite'),
+}, async t => {
+  const { default: fs } = await import('node:fs');
+  const { default: fsp } = await import('node:fs/promises');
+  const { syncBuiltinESMExports } = await import('node:module');
+  const { reserveSubmission } = await import('../bin/task-submission.js');
+  const { options, path, env } = await fixture(t);
+  env.CUE_STATE_STORE = 'sqlite';
+  let deletions = 0;
+  const blocked = () => { deletions++; throw new Error('Host denied delete'); };
+  for (const api of [fs, fsp]) {
+    for (const method of ['rmdir', 'unlink', 'rm']) t.mock.method(api, method, blocked);
+  }
+  syncBuiltinESMExports();
+  try {
+    const calls = [];
+    const delivered = await runReader([path, '--json'], {
+      ...options, fetch: mockFetch(calls),
+      reserveSubmission: args => reserveSubmission({ ...args, env }),
+      parseLocalFile: async ({ onOperation }) => {
+        await onOperation({ ...operation, operationId: null });
+        await onOperation(operation);
+        return result;
+      },
+    });
+    assert.equal(delivered.exitCode, 0, delivered.stdout);
+    await delivered.confirmDelivery();
+    const resumed = await runReader(['--task', accepted.id, '--json'], {
+      ...options, fetch: mockFetch(calls), parseLocalFile: stopped,
+      resumeLocalOperation: async binding => {
+        assert.equal(binding.operationId, operation.operationId);
+        return result;
+      },
+    });
+    assert.equal(resumed.exitCode, 0, resumed.stdout);
+    assert.deepEqual(JSON.parse(resumed.stdout).result, result);
+    assert.deepEqual(calls.map(([method]) => method), ['POST', 'POST', 'GET']);
+    assert.equal(deletions, 0);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+});

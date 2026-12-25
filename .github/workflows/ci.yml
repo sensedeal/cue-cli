@@ -76,7 +76,7 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: node --test test/login.test.js test/reader-bridge-polling.test.js test/reader-resume.test.js
+      - run: node --test test/managed-state.test.js test/login.test.js test/reader-bridge-polling.test.js test/reader-resume.test.js
       - name: Check Windows command shims from the packed CLI
         run: |
           $archive = npm pack --silent --ignore-scripts
