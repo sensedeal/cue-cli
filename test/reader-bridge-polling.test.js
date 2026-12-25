@@ -13,9 +13,10 @@ const lockBusy = { status: 'failed', error: { code: 'JOURNAL_LOCK_TIMEOUT', retr
 test('starts immediately and backs off rapid processing at 1, 2, and at most 4 seconds', async () => {
   const starts = [];
   const readStatus = operationStatusReader(async (tool, args) => {
+    // Measure dispatch itself, before any time spent initializing assertions.
+    starts.push(performance.now());
     assert.equal(tool, 'get_parse_status');
     assert.deepEqual(args, { operation_id: operationId, wait_ms: 10000 });
-    starts.push(performance.now());
     return starts.length < 5 ? processing : complete;
   }, new AbortController().signal);
 
