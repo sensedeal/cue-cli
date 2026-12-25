@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { runQuestion } from '../bin/question.js';
-import { runSearch } from '../bin/search.js';
-import { runResearch } from '../bin/research.js';
+import { runSearch, isSnapshot } from '../bin/search.js';
+import { runResearch, validSnapshot } from '../bin/research.js';
 
 const query = 'Compare annual earnings for Example Co.';
 const id = 'task_document';
@@ -13,12 +13,28 @@ for (const [kind, run] of [['search', runSearch], ['research', runResearch]]) {
   const document = {
     schema_version: 1, mode: kind === 'search' ? 'quick_answer' : 'deep_research',
     status: 'PARTIAL_COMPLETED', materials: { summary: 'Earnings', groups: [] },
-    citations: { s1: { title: 'Annual report' } }, gaps: ['No prior year'],
+    citations: { s1: { title: 'Annual report' } }, gaps: [{ message: 'No prior year' }], error: null,
   };
   const result = kind === 'search'
     ? { type: 'answer', answer: 'Earnings', outcome: 'partial', sources, document,
       data: [{ entity: 'Example Co.', metric: 'eps', value: 0, source_ids: ['s1'] }] }
     : { type: 'report', report: { schema_version: 1, title: 'Annual', content: 'Earnings', sources }, document };
+
+  test(kind + ' accepts older results but rejects mismatched task documents', () => {
+    const validate = kind === 'search' ? isSnapshot : validSnapshot;
+    const snapshot = { id, kind, status: 'completed', result };
+    const { document: ignored, type, ...legacy } = result;
+    assert.ok(validate({ ...snapshot, result: legacy }));
+    assert.ok(validate({ ...snapshot, result: { ...legacy, type } }));
+    assert.equal(validate({ ...snapshot, status: 'running' }), false);
+    assert.equal(validate({ ...snapshot, result: { ...legacy, document } }), false);
+    for (const patch of [
+      { mode: kind === 'search' ? 'deep_research' : 'quick_answer' },
+      { status: 'FAILED' }, { schema_version: 2 }, { materials: null }, { citations: [] },
+    ]) {
+      assert.equal(validate({ ...snapshot, result: { ...result, document: { ...document, ...patch } } }), false);
+    }
+  });
 
   for (const submit of [run, runQuestion]) {
     test(submit.name + ' preserves the original ' + kind + ' document across resume', async () => {

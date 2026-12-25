@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 
-import { apiBase, acceptedTaskError, failure, isTaskId, pollTaskSnapshot, taskProgressReporter } from './api.js';
+import { apiBase, acceptedTaskError, failure, isTaskId, pollTaskSnapshot, taskProgressReporter, validTaskDocument } from './api.js';
 import { taskCredential } from './credentials.js';
 import { addTaskCredits, appendCredits, withValidatedBilling } from './credit.js';
 
@@ -32,6 +32,7 @@ export function isSnapshot(snapshot, expectedId) {
   if (snapshot?.kind !== 'search' || !isTaskId(snapshot.id) || (expectedId && snapshot.id !== expectedId)) {
     return false;
   }
+  if (!validTaskDocument(snapshot)) return false;
   if (snapshot.status === 'completed') {
     const result = snapshot.result ?? {};
     if (Object.hasOwn(result, 'type') && result.type !== 'answer') return false;
