@@ -35,15 +35,21 @@ export async function stateTransaction(env, action, name = 'tasks') {
   }
 }
 
-export function reserveManaged(env, fingerprint, candidate) {
+export function reserveManaged(env, fingerprint, candidate, requestJson) {
   return stateTransaction(env, db => {
     db.exec('CREATE TABLE IF NOT EXISTS pending (fingerprint TEXT PRIMARY KEY, operation TEXT NOT NULL)');
-    db.prepare('INSERT OR IGNORE INTO pending VALUES (?, ?)').run(fingerprint, candidate);
+    // Keep the original two-column table and key. An unmarked operation has
+    // no output_format, including pending submissions from 2.0.8.
+    db.exec('CREATE TABLE IF NOT EXISTS pending_json (operation TEXT PRIMARY KEY)');
+    const { changes } = db.prepare('INSERT OR IGNORE INTO pending VALUES (?, ?)').run(fingerprint, candidate);
+    if (changes && requestJson) db.prepare('INSERT INTO pending_json VALUES (?)').run(candidate);
     const { operation } = db.prepare('SELECT operation FROM pending WHERE fingerprint=?').get(fingerprint);
     return {
       idempotencyKey: operation,
+      requestJson: Boolean(db.prepare('SELECT 1 FROM pending_json WHERE operation=?').get(operation)),
       confirmDelivery: () => stateTransaction(env, conn => {
         conn.prepare('DELETE FROM pending WHERE fingerprint=? AND operation=?').run(fingerprint, operation);
+        conn.prepare('DELETE FROM pending_json WHERE operation=?').run(operation);
       }),
     };
   });

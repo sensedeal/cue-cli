@@ -9,15 +9,16 @@ import { apiBase, failure } from './api.js';
 import { zh } from './locale.js';
 import { cueConfigDir } from './credentials.js';
 
-const keyPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\n$/;
+const keyPattern = /^([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})( json)?\n$/;
 
-async function readKey(path) {
+async function readReservation(path) {
   try {
     const record = await lstat(path);
-    if (!record.isFile() || record.size !== 37) throw new Error('Invalid pending submission record.');
+    if (!record.isFile() || ![37, 42].includes(record.size)) throw new Error('Invalid pending submission record.');
     const value = await readFile(path, 'utf8');
-    if (!keyPattern.test(value)) throw new Error('Invalid pending submission key.');
-    return value.trimEnd();
+    const match = keyPattern.exec(value);
+    if (!match) throw new Error('Invalid pending submission key.');
+    return { idempotencyKey: match[1], requestJson: Boolean(match[2]) };
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
     return undefined;
@@ -64,19 +65,21 @@ export function submissionFailure(json, error) {
   return failure(json, 1, 'submission_state_unavailable', message + ' (' + label + reason + ')', true);
 }
 
-export async function reserveSubmission({ apiKey, query, kind = 'search', clarify = false, buddy_name, env = process.env }) {
+export async function reserveSubmission({ apiKey, query, kind = 'search', clarify = false, buddy_name, requestJson = false, env = process.env }) {
   if (!['search', 'research', 'reader', 'auto'].includes(kind)) throw new Error('Invalid submission kind.');
   const directory = join(cueConfigDir(env), 'pending-' + kind);
   let stage = 'directory';
-  let path, access, idempotencyKey;
+  let path, access, reservation;
   try {
+    // Format belongs to the original POST, not its identity. A new fingerprint
+    // on retry could start another paid task after a lost response.
     const identity = [apiBase, kind, query];
     if (buddy_name) identity.push({ buddy_name });
     else if (clarify) identity.push(true);
     const fingerprint = createHmac('sha256', apiKey).update(JSON.stringify(identity)).digest('hex');
     if (env.CUE_STATE_STORE === 'sqlite') {
       stage = 'write';
-      return await reserveManaged(env, fingerprint, randomUUID());
+      return await reserveManaged(env, fingerprint, randomUUID(), requestJson);
     }
     await mkdir(directory, { mode: 0o700, recursive: true });
     if (!(await lstat(directory)).isDirectory()) throw new Error('Invalid submission state directory.');
@@ -85,16 +88,18 @@ export async function reserveSubmission({ apiKey, query, kind = 'search', clarif
     access = action => withSubmissionLock(path, action);
 
     stage = 'lock';
-    idempotencyKey = await access(async () => {
+    reservation = await access(async () => {
       stage = 'read';
-      const previous = await readKey(path);
-      const key = previous ?? randomUUID();
-      if (!previous) {
-        stage = 'write';
-        await writePrivateRecord(path, `${key}\n`);
+      const previous = await readReservation(path);
+      if (previous) {
+        stage = 'unlock';
+        return previous;
       }
+      const idempotencyKey = randomUUID();
+      stage = 'write';
+      await writePrivateRecord(path, idempotencyKey + (requestJson ? ' json\n' : '\n'));
       stage = 'unlock';
-      return key;
+      return { idempotencyKey, requestJson };
     });
   } catch (cause) {
     throw Object.assign(new Error('Submission state unavailable.', { cause }), {
@@ -103,9 +108,9 @@ export async function reserveSubmission({ apiKey, query, kind = 'search', clarif
   }
 
   return {
-    idempotencyKey,
+    ...reservation,
     confirmDelivery: () => access(async () => {
-      if (await readKey(path) === idempotencyKey) await rm(path);
+      if ((await readReservation(path))?.idempotencyKey === reservation.idempotencyKey) await rm(path);
     }),
   };
 }

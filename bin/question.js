@@ -35,12 +35,13 @@ export async function runQuestion(args, options = {}) {
   const request = options.fetch ?? globalThis.fetch;
   let reservation;
   try {
-    reservation = await options.reserveSubmission?.({ apiKey: key, kind: 'auto', query });
+    reservation = await options.reserveSubmission?.({ apiKey: key, requestJson: json, kind: 'auto', query });
   } catch (error) {
     return submissionFailure(json, error);
   }
+  const requestJson = reservation?.requestJson ?? json;
   const reply = await requestCueJson(request, key, 'tasks', {
-    body: { input: { query }, ...(json && { output_format: 'json' }) }, idempotencyKey: reservation?.idempotencyKey ?? randomUUID(),
+    body: { input: { query }, ...(requestJson && { output_format: 'json' }) }, idempotencyKey: reservation?.idempotencyKey ?? randomUUID(),
   });
   if (reply.status) {
     if (reply.status === 404 && reply.code === 'auto_route_disabled') {

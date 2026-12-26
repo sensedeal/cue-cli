@@ -238,13 +238,14 @@ export async function runResearch(args, {
   let reservation;
   if (!task && !response && reserveSubmission) {
     try {
-      reservation = await reserveSubmission({ apiKey: key, query, kind: 'research', ...researchOptions });
+      reservation = await reserveSubmission({ apiKey: key, requestJson: json, query, kind: 'research', ...researchOptions });
     } catch (error) {
       return submissionFailure(json, error);
     }
   }
+  const requestJson = reservation?.requestJson ?? json;
   const initial = response ? await confirmResearch(send, response) : await send(task ? { task } : {
-    body: { kind: 'research', input: { query, ...researchOptions }, ...(json && { output_format: 'json' }) },
+    body: { kind: 'research', input: { query, ...researchOptions }, ...(requestJson && { output_format: 'json' }) },
     idempotencyKey: reservation?.idempotencyKey ?? randomUUID(),
   });
   if (!initial.snapshot) return requestFailure(json, initial, response?.task ?? task, Boolean(response));
