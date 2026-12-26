@@ -104,6 +104,12 @@ function storageError(json, error) {
   const stage = ['profile', 'lock', 'read', 'write', 'clear'].includes(error?.stage) ? error.stage : 'open';
   // Only report known categories. Native errors can contain paths or credentials.
   const reason = error?.cause ?? error;
+  if (reason?.code === 'GenericFailure' && /user interaction is not allowed/i.test(reason.message)) {
+    const guidance = zh
+      ? '当前进程无法与系统凭据库交互。请在本机桌面解锁登录钥匙串后，使用相同配置重试。无人值守时可通过 CUE_API_KEY 提供已有的 API Key。'
+      : 'The system credential store cannot prompt in this session. Unlock the login keychain on the desktop and retry with the same profile. For unattended use, supply an existing API key via CUE_API_KEY.';
+    return failure(json, 3, 'secure_store_unavailable', guidance + ' (' + stage + ', interaction_not_allowed)');
+  }
   const denied = ['EACCES', 'EPERM'].includes(reason?.code)
     || (reason?.code === 'GenericFailure' && /unable to obtain authorization|access denied/i.test(reason.message));
   const detail = denied ? 'access_denied'
