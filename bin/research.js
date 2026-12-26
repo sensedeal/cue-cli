@@ -3,7 +3,7 @@ import { zh } from './locale.js';
 import { randomUUID } from 'node:crypto';
 import { parseArgs, stripVTControlCharacters } from 'node:util';
 
-import { acceptedTaskError, failure, isTaskId, pollTaskSnapshot, requestTaskSnapshot, taskProgressReporter } from './api.js';
+import { acceptedTaskError, failure, isTaskId, pollTaskSnapshot, requestTaskSnapshot, taskProgressReporter, validTaskDocument } from './api.js';
 import { taskCredential } from './credentials.js';
 import { addTaskCredits, appendCredits, withValidatedBilling } from './credit.js';
 import { researchInteraction, researchResponse } from './research-interaction.js';
@@ -93,6 +93,7 @@ function isReport(result) {
 export function validSnapshot(snapshot, task) {
   if (snapshot && Object.hasOwn(snapshot, 'resolved_kind') && snapshot.resolved_kind !== 'research') return false;
   if (snapshot?.kind !== 'research' || !isTaskId(snapshot.id) || (task && snapshot.id !== task)) return false;
+  if (!validTaskDocument(snapshot)) return false;
   switch (snapshot.status) {
     case 'needs_confirmation': return isConfirmation(snapshot.confirmation);
     case 'completed': return isReport(snapshot.result);
@@ -237,16 +238,17 @@ export async function runResearch(args, {
   let reservation;
   if (!task && !response && reserveSubmission) {
     try {
-      reservation = await reserveSubmission({ apiKey: key, query, kind: 'research', ...researchOptions });
+      reservation = await reserveSubmission({ apiKey: key, requestJson: json, query, kind: 'research', ...researchOptions });
     } catch (error) {
       return submissionFailure(json, error);
     }
   }
+  const requestJson = reservation?.requestJson ?? json;
   const initial = response ? await confirmResearch(send, response) : await send(task ? { task } : {
-    body: { kind: 'research', input: { query, ...researchOptions } },
+    body: { kind: 'research', input: { query, ...researchOptions }, ...(requestJson && { output_format: 'json' }) },
     idempotencyKey: reservation?.idempotencyKey ?? randomUUID(),
   });
-  if (!initial.snapshot) return requestFailure(json, initial, response?.task ?? task, Boolean(response));
+  if (!initial.snapshot) return requestFailure(json, initial, response?.task ?? task ?? initial.resume, Boolean(response));
 
   return deliverResearch(initial.snapshot, {
     request, key, task, json, noWait, choose, clarifyForm, reservation, onProgress, waitMs, pollIntervalMs,

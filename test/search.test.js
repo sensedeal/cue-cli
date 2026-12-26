@@ -65,7 +65,7 @@ test('submits one Quick Search and returns its original task with no wait', asyn
   assert.equal(options.redirect, 'error');
   assert.equal(options.headers.authorization, `Bearer ${apiKey}`);
   assert.match(options.headers['idempotency-key'], /^[a-f0-9-]{36}$/);
-  assert.deepEqual(JSON.parse(options.body), { kind: 'search', input: { query: 'When did it open?' } });
+  assert.deepEqual(JSON.parse(options.body), { output_format: 'json', kind: 'search', input: { query: 'When did it open?' } });
 });
 
 test('waits on the accepted ID and delivers sources even when balance is unavailable', async () => {
@@ -222,7 +222,7 @@ test('authorizes the device before submitting the original Search question once'
       order.push('submit');
       assert.equal(url.pathname, '/api/v1/cue/tasks');
       assert.equal(options.headers.authorization, `Bearer ${apiKey}`);
-      assert.deepEqual(JSON.parse(options.body), { kind: 'search', input: { query: 'When did it open?' } });
+      assert.deepEqual(JSON.parse(options.body), { output_format: 'json', kind: 'search', input: { query: 'When did it open?' } });
       return Response.json(active, { status: 202 });
     },
   });

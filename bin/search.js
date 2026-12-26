@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 
-import { apiBase, acceptedTaskError, failure, isTaskId, pollTaskSnapshot, taskProgressReporter } from './api.js';
+import { apiBase, acceptedTaskError, failure, isTaskId, pollTaskSnapshot, originalTask, taskProgressReporter, validTaskDocument } from './api.js';
 import { taskCredential } from './credentials.js';
 import { addTaskCredits, appendCredits, withValidatedBilling } from './credit.js';
 
@@ -33,6 +33,7 @@ export function isSnapshot(snapshot, expectedId) {
   if (snapshot?.kind !== 'search' || !isTaskId(snapshot.id) || (expectedId && snapshot.id !== expectedId)) {
     return false;
   }
+  if (!validTaskDocument(snapshot)) return false;
   if (snapshot.status === 'completed') {
     const result = snapshot.result ?? {};
     if (Object.hasOwn(result, 'type') && result.type !== 'answer') return false;
@@ -48,7 +49,7 @@ export function isSnapshot(snapshot, expectedId) {
   return activeStatuses.includes(snapshot.status);
 }
 
-async function requestTask(request, apiKey, { task, query, idempotencyKey, timeoutMs = 15000 }) {
+async function requestTask(request, apiKey, { task, query, requestJson, idempotencyKey, timeoutMs = 15000 }) {
   const headers = { accept: 'application/json', authorization: `Bearer ${apiKey}` };
   const options = {
     method: task ? 'GET' : 'POST',
@@ -59,7 +60,7 @@ async function requestTask(request, apiKey, { task, query, idempotencyKey, timeo
   if (!task) {
     headers['content-type'] = 'application/json';
     headers['idempotency-key'] = idempotencyKey;
-    options.body = JSON.stringify({ kind: 'search', input: { query } });
+    options.body = JSON.stringify({ kind: 'search', input: { query }, ...(requestJson && { output_format: 'json' }) });
   }
   const path = task ? `tasks/${encodeURIComponent(task)}` : 'tasks';
   try {
@@ -96,7 +97,8 @@ async function requestTask(request, apiKey, { task, query, idempotencyKey, timeo
     }
     const snapshot = await response.json().catch(() => undefined);
     if (!isSnapshot(snapshot, task)) {
-      const resume = task ? ` Check the original task with cue search --task ${task}.` : '';
+      const id = task ?? originalTask(snapshot, isSnapshot);
+      const resume = id ? ` Check the original task with cue search --task ${id}.` : '';
       return { exitCode: 1, code: 'invalid_response', message: 'Cue returned an invalid Search response.' + resume };
     }
     return { snapshot };
@@ -161,12 +163,15 @@ export async function runSearch(args, {
   let reservation;
   if (!task && reserveSubmission) {
     try {
-      reservation = await reserveSubmission({ apiKey: key, query });
+      reservation = await reserveSubmission({ apiKey: key, requestJson: json, query });
     } catch (error) {
       return submissionFailure(json, error);
     }
   }
-  const submission = { task, query, idempotencyKey: task ? undefined : reservation?.idempotencyKey ?? randomUUID() };
+  const submission = {
+    task, query, requestJson: reservation?.requestJson ?? json,
+    idempotencyKey: task ? undefined : reservation?.idempotencyKey ?? randomUUID(),
+  };
   let submitted = await requestTask(request, key, submission);
   if (submitted.retrySubmission) {
     await delay(250);

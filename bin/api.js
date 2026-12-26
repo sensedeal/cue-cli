@@ -7,6 +7,29 @@ export function isTaskId(id) {
   return typeof id === 'string' && /^[a-z0-9][a-z0-9_-]*$/i.test(id) && id.trim() === id;
 }
 
+// Old task snapshots have no document. When present, verify the envelope
+// without interpreting or rebuilding any of the server's tables or citations.
+export function validTaskDocument(snapshot) {
+  const result = snapshot.result;
+  if (!Object.hasOwn(result ?? {}, 'document')) return true;
+  const doc = result.document;
+  const search = snapshot.kind === 'search';
+  return snapshot.status === 'completed' && snapshot.error == null
+    && result.availability !== 'expired' && result.type === (search ? 'answer' : 'report')
+    && doc?.schema_version === 1 && doc.mode === (search ? 'quick_answer' : 'deep_research')
+    && ['COMPLETED', 'PARTIAL_COMPLETED'].includes(doc.status) && doc.error === null
+    && typeof doc.materials?.summary === 'string' && Array.isArray(doc.materials.groups)
+    && doc.citations != null && typeof doc.citations === 'object' && !Array.isArray(doc.citations)
+    && Array.isArray(doc.gaps);
+}
+
+// A malformed optional document must not hide an otherwise valid task reference.
+export function originalTask(snapshot, validate) {
+  if (!Object.hasOwn(snapshot?.result ?? {}, 'document')) return;
+  const { document, ...result } = snapshot.result;
+  if (validate({ ...snapshot, result })) return snapshot.id;
+}
+
 export async function requestTaskSnapshot(request, apiKey, validate, {
   task, body, idempotencyKey, timeoutMs,
 }) {
@@ -14,7 +37,9 @@ export async function requestTaskSnapshot(request, apiKey, validate, {
   const path = task ? 'tasks/' + encodeURIComponent(task) + (confirm ? '/confirm' : '') : 'tasks';
   const response = await requestCueJson(request, apiKey, path, { body, idempotencyKey, timeoutMs });
   if (response.status) return response;
-  return validate(response.data, task) ? { snapshot: response.data } : { status: 502, invalid: true };
+  if (validate(response.data, task)) return { snapshot: response.data };
+  const resume = !task && body?.kind === 'research' && originalTask(response.data, validate);
+  return { status: 502, invalid: true, ...(resume && { resume }) };
 }
 
 export async function requestCueJson(request, apiKey, path, { body, idempotencyKey, timeoutMs = 15000, method = body ? 'POST' : 'GET' }) {
