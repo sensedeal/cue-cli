@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { researchInteraction, researchResponse } from '../bin/research-interaction.js';
+import { zh } from '../bin/locale.js';
 import { runResearch } from '../bin/research.js';
 
 const question = 'Compare the Example Observatory and the North Observatory';
@@ -408,7 +409,9 @@ test('shows a running Research subtotal without requesting a second billing read
     const args = ['--task', snapshot.id, '--no-wait'];
     const text = await runResearch(args, { apiKey, fetch });
     assert.equal(text.exitCode, 0);
-    assert.ok(text.stdout.includes('Posted subtotal: ' + amount + ' credits (not final).'));
+    const expected = zh ? '已入账小计：' + amount + ' 积分（非最终金额）'
+      : 'Posted subtotal: ' + amount + ' credits (not final).';
+    assert.ok(text.stdout.includes(expected));
     assert.match(text.stdout, /Resume with cue research/);
     assert.doesNotMatch(text.stdout, /Credits charged:|Available credits:|not-verified/);
     const json = await runResearch([...args, '--json'], { apiKey, fetch });
