@@ -7,6 +7,22 @@ export function isTaskId(id) {
   return typeof id === 'string' && /^[a-z0-9][a-z0-9_-]*$/i.test(id) && id.trim() === id;
 }
 
+// Old task snapshots have no document. When present, verify the envelope
+// without interpreting or rebuilding any of the server's tables or citations.
+export function validTaskDocument(snapshot) {
+  const result = snapshot.result;
+  if (!Object.hasOwn(result ?? {}, 'document')) return true;
+  const doc = result.document;
+  const search = snapshot.kind === 'search';
+  return snapshot.status === 'completed' && snapshot.error == null
+    && result.availability !== 'expired' && result.type === (search ? 'answer' : 'report')
+    && doc?.schema_version === 1 && doc.mode === (search ? 'quick_answer' : 'deep_research')
+    && ['COMPLETED', 'PARTIAL_COMPLETED'].includes(doc.status) && doc.error === null
+    && typeof doc.materials?.summary === 'string' && Array.isArray(doc.materials.groups)
+    && doc.citations != null && typeof doc.citations === 'object' && !Array.isArray(doc.citations)
+    && Array.isArray(doc.gaps);
+}
+
 export async function requestTaskSnapshot(request, apiKey, validate, {
   task, body, idempotencyKey, timeoutMs,
 }) {

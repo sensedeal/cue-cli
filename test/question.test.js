@@ -18,7 +18,7 @@ test('automatic lookup submits the original question once, omitting kind', async
       calls.push([url.pathname, request.method, JSON.parse(request.body)]);
       return Response.json(lookup, { status: 202 });
     } });
-  assert.deepEqual(calls, [['/api/v1/cue/tasks', 'POST', { input: { query } }]]);
+  assert.deepEqual(calls, [['/api/v1/cue/tasks', 'POST', { output_format: 'json', input: { query } }]]);
   assert.deepEqual(JSON.parse(result.stdout), lookup);
 });
 

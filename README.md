@@ -47,6 +47,8 @@ If `cue --help` lists the plain question form and the service has enabled routin
 cue "What was the latest quarterly revenue for CATL?" --json
 ```
 
+For new questions, search and research, `--json` requests a structured document in the task snapshot. Read `result.document` when present. Older tasks may only contain `result.answer` or `result.report`. The document represents the same answer or report. Use each table’s column definitions to read its rows, and check units and source links. Column keys can vary across answers. Resuming a task reads its original result.
+
 Check `resolved_kind` for `search` or `research`. Research starts immediately by default and can spend credits. Agents should check spending authorization before submitting a question. If the service returns `auto_route_disabled`, choose an explicit command below. The CLI will not resubmit in another mode.
 
 ### Choose a task
