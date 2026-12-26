@@ -17,6 +17,8 @@ Cue CLI 随包安装 Reader Bridge，无需单独安装。
 
 本地文件解析完成后，若 `cue reader --task <ID> --no-wait --json` 返回 `result.availability: "local"`，请在原设备上用同一账号运行 `cue reader --task <ID>` 取回正文。无需再次上传文件。
 
+拿到解析结果后，请及时保存正文或下载文件。若 `result.availability` 为 `expired`，续查原任务无法恢复正文。请先查看已保存的副本，重新提交原网址或文件可能再次消耗积分。
+
 如果 `cue --help` 列出了 `update`，交互式命令每天检查一次稳定版。发现新版时，会在返回结果后询问是否更新全局 npm 安装，直接回车即可跳过。用 `cue update` 立即检查，`cue update --json` 只查询每日检查结果，不安装。仅在 `check_status=ok` 时判断是否有更新。`failed` 表示未取得有效版本，`checked=false` 表示复用了缓存。普通 JSON 命令不会弹出更新提示。
 
 ## 登录
