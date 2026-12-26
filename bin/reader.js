@@ -122,7 +122,11 @@ function render(snapshot, json) {
     return { exitCode, stdout: lines.join('\n') };
   }
   const body = snapshot.result.media_type === bundleType ? bundleBody(snapshot.result) : text;
-  const lines = [availability === 'expired' ? 'The parsed result delivery window has expired.' : body ?? 'Parsed result: ' + artifact.url];
+  const lines = [availability === 'expired'
+    ? (zh
+      ? '解析结果已过期。请先查看已保存的副本。重新提交原网址或文件可能再次消耗积分。'
+      : 'The parsed result delivery window has expired. Check for a saved copy first. Resubmitting the URL or file may incur another charge.')
+    : body ?? 'Parsed result: ' + artifact.url];
   appendCredits(lines, snapshot);
   return { exitCode, stdout: terminalText(lines.join('\n')) };
 }

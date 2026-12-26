@@ -288,3 +288,23 @@ test('invalid detail identifies the option and choices before any file access or
     assert.match(error.message, /--detail.*text.*grounded.*layout/);
   }
 });
+
+test('expired delivery explains how to recover without resubmitting or hiding the original charge', async () => {
+  const expired = { ...completed, result: { availability: 'expired', detail: 'text' } };
+  const calls = [];
+  const opts = { apiKey, fetch: async (url, options) => {
+    calls.push(options.method);
+    return url.pathname.endsWith('/balance') ? new Response(null, { status: 503 }) : Response.json(expired);
+  } };
+  const args = ['--task', expired.id, '--no-wait'];
+  const text = await runReader(args, opts);
+  assert.equal(text.exitCode, 0);
+  assert.match(text.stdout, /expired|已过期/);
+  assert.match(text.stdout, /saved copy|已保存/);
+  assert.match(text.stdout, /may incur|可能.*积分/);
+  assert.match(text.stdout, /Credits charged: 2/);
+  const json = await runReader([...args, '--json'], opts);
+  assert.equal(json.exitCode, 0);
+  assert.deepEqual(JSON.parse(json.stdout).result, expired.result);
+  assert.deepEqual(calls, ['GET', 'GET']);
+});
