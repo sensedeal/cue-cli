@@ -248,7 +248,7 @@ export async function runResearch(args, {
     body: { kind: 'research', input: { query, ...researchOptions }, ...(requestJson && { output_format: 'json' }) },
     idempotencyKey: reservation?.idempotencyKey ?? randomUUID(),
   });
-  if (!initial.snapshot) return requestFailure(json, initial, response?.task ?? task, Boolean(response));
+  if (!initial.snapshot) return requestFailure(json, initial, response?.task ?? task ?? initial.resume, Boolean(response));
 
   return deliverResearch(initial.snapshot, {
     request, key, task, json, noWait, choose, clarifyForm, reservation, onProgress, waitMs, pollIntervalMs,

@@ -36,6 +36,22 @@ for (const [kind, run] of [['search', runSearch], ['research', runResearch]]) {
     }
   });
 
+  test(kind + ' rejects a malformed document but keeps a validated task reference', async () => {
+    for (const taskId of [id, 'bad id']) {
+      let calls = 0;
+      const fetch = async () => {
+        calls++;
+        return Response.json({ id: taskId, kind, status: 'completed', result: { ...result, document: null } });
+      };
+      const response = await run([query, '--json'], { apiKey, fetch });
+      assert.equal(calls, 1);
+      assert.equal(response.exitCode, 1);
+      const message = response.stdout + response.stderr;
+      assert.ok(message.includes('invalid_response'));
+      assert.equal(message.includes('cue ' + kind + ' --task ' + taskId), taskId === id);
+    }
+  });
+
   for (const submit of [run, runQuestion]) {
     test(submit.name + ' preserves the original ' + kind + ' document across resume', async () => {
       const task = { id, kind, ...(submit === runQuestion && { resolved_kind: kind }) };

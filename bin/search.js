@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 
-import { apiBase, acceptedTaskError, failure, isTaskId, pollTaskSnapshot, taskProgressReporter, validTaskDocument } from './api.js';
+import { apiBase, acceptedTaskError, failure, isTaskId, pollTaskSnapshot, originalTask, taskProgressReporter, validTaskDocument } from './api.js';
 import { taskCredential } from './credentials.js';
 import { addTaskCredits, appendCredits, withValidatedBilling } from './credit.js';
 
@@ -97,7 +97,8 @@ async function requestTask(request, apiKey, { task, query, requestJson, idempote
     }
     const snapshot = await response.json().catch(() => undefined);
     if (!isSnapshot(snapshot, task)) {
-      const resume = task ? ` Check the original task with cue search --task ${task}.` : '';
+      const id = task ?? originalTask(snapshot, isSnapshot);
+      const resume = id ? ` Check the original task with cue search --task ${id}.` : '';
       return { exitCode: 1, code: 'invalid_response', message: 'Cue returned an invalid Search response.' + resume };
     }
     return { snapshot };

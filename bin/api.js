@@ -23,6 +23,13 @@ export function validTaskDocument(snapshot) {
     && Array.isArray(doc.gaps);
 }
 
+// A malformed optional document must not hide an otherwise valid task reference.
+export function originalTask(snapshot, validate) {
+  if (!Object.hasOwn(snapshot?.result ?? {}, 'document')) return;
+  const { document, ...result } = snapshot.result;
+  if (validate({ ...snapshot, result })) return snapshot.id;
+}
+
 export async function requestTaskSnapshot(request, apiKey, validate, {
   task, body, idempotencyKey, timeoutMs,
 }) {
@@ -30,7 +37,9 @@ export async function requestTaskSnapshot(request, apiKey, validate, {
   const path = task ? 'tasks/' + encodeURIComponent(task) + (confirm ? '/confirm' : '') : 'tasks';
   const response = await requestCueJson(request, apiKey, path, { body, idempotencyKey, timeoutMs });
   if (response.status) return response;
-  return validate(response.data, task) ? { snapshot: response.data } : { status: 502, invalid: true };
+  if (validate(response.data, task)) return { snapshot: response.data };
+  const resume = !task && body?.kind === 'research' && originalTask(response.data, validate);
+  return { status: 502, invalid: true, ...(resume && { resume }) };
 }
 
 export async function requestCueJson(request, apiKey, path, { body, idempotencyKey, timeoutMs = 15000, method = body ? 'POST' : 'GET' }) {
