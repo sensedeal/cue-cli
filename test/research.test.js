@@ -32,6 +32,30 @@ const completed = {
   },
 };
 
+test('keeps the Research report and charge lookup alongside a pending posted subtotal', async () => {
+  const billing = { status: 'pending', credits_charged_so_far: '3.0400' };
+  const calls = [];
+  const result = await runResearch(['--task', completed.id], {
+    apiKey,
+    fetch: async (url, options) => {
+      calls.push([options.method, url.pathname]);
+      if (url.pathname.endsWith('/billing')) return Response.json({ task_id: completed.id, kind: 'research', billing });
+      if (url.pathname.endsWith('/balance')) return new Response(null, { status: 503 });
+      return Response.json(completed);
+    },
+  });
+  assert.equal(result.exitCode, 0);
+  assert.match(result.stdout, /Example report/);
+  assert.match(result.stdout, /Credits: pending\nPosted subtotal: 3\.0400 credits \(not final\)\./);
+  assert.doesNotMatch(result.stdout, /Credits charged:|settled/);
+  assert.ok(result.stdout.includes('Check charge: cue credit usage --task ' + completed.id));
+  assert.deepEqual(calls, [
+    ['GET', '/api/v1/cue/tasks/' + completed.id],
+    ['GET', '/api/v1/cue/tasks/' + completed.id + '/billing'],
+    ['GET', '/api/v1/cue/credits/balance'],
+  ]);
+});
+
 test('does not print a charge from an invalid Research settlement', async () => {
   const result = await runResearch(['--task', completed.id, '--no-wait'], {
     apiKey,

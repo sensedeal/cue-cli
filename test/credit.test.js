@@ -70,6 +70,39 @@ test('reads the requested task and keeps confirmed zero distinct from pending', 
   assert.doesNotMatch(pending.stdout, /Credits charged: 0/);
 });
 
+test('shows the posted Research subtotal as pending without rounding or changing the API response', async () => {
+  const args = ['usage', '--task', 'task_example'];
+  for (const subtotal of ['0.0000', '12.3400', '9007199254740993.0001']) {
+    const billing = { status: 'pending', credits_charged_so_far: subtotal };
+    const response = { task_id: 'task_example', kind: 'research', billing };
+    const options = { apiKey, fetch: async () => Response.json(response) };
+    const result = await runCredit(args, options);
+    assert.equal(result.exitCode, 0);
+    assert.equal(result.stdout, `Credits: pending\nPosted subtotal: ${subtotal} credits (not final).`);
+    assert.equal((await runCredit([...args, '--json'], options)).stdout, JSON.stringify(response));
+  }
+});
+
+test('only displays four-place nonnegative Research subtotals while pending', async () => {
+  const args = ['usage', '--task', 'task_example'];
+  const pending = { status: 'pending', credits_charged_so_far: '1.2345' };
+  const display = (kind, billing) => runCredit(args, {
+    apiKey, fetch: async () => Response.json({ task_id: 'task_example', kind, billing }),
+  });
+
+  for (const value of [undefined, null, 1.2345, ['1.2345'], '-1.0000', '+1.0000', '1', '1.234', '1.23456',
+    '1e2', '1.2345\n', ' 1.2345', '1.2345\x1b[31m']) {
+    const result = await display('research', { ...pending, credits_charged_so_far: value });
+    assert.equal(result.stdout, 'Credits: pending');
+  }
+  for (const kind of ['reader', 'search']) {
+    assert.equal((await display(kind, pending)).stdout, 'Credits: pending');
+  }
+  assert.equal((await display('research', { ...pending, status: 'unavailable' })).stdout, 'Credits: unavailable');
+  assert.equal((await display('research', { ...pending, status: 'settled', credits_charged: '2.20' })).stdout, 'Credits charged: 2.20');
+  assert.equal((await display('research', { ...pending, credits_charged: '0.0000' })).exitCode, 1);
+});
+
 test('reports missing credentials without making a request', async () => {
   const result = await runCredit(['--json'], {
     fetch: async () => assert.fail('Cue should not be called without credentials'),

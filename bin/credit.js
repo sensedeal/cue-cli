@@ -42,20 +42,27 @@ function formatBalance(data) {
   ].join('\n');
 }
 
-function formatBilling(billing) {
+function formatBilling(billing, kind) {
   const { status, credits_charged: charged } = billing ?? {};
   if (status === 'settled' && isCreditAmount(charged)) {
     return `Credits charged: ${charged}`;
   }
   if (['pending', 'unavailable'].includes(status) && charged === undefined) {
+    const subtotal = billing.credits_charged_so_far;
+    if (status === 'pending' && kind === 'research' && typeof subtotal === 'string'
+      && /^[0-9]+\.[0-9]{4}(?![\s\S])/.test(subtotal)) {
+      return zh
+        ? `积分：待结算\n已入账小计：${subtotal} 积分（非最终金额）`
+        : `Credits: pending\nPosted subtotal: ${subtotal} credits (not final).`;
+    }
     return `Credits: ${status}`;
   }
   return undefined;
 }
 
-export function appendCredits(lines, { id, billing, balance }) {
+export function appendCredits(lines, { id, kind, billing, balance }) {
   if (billing) {
-    lines.push('', formatBilling(billing));
+    lines.push('', formatBilling(billing, kind));
     if (billing.status !== 'settled' && isTaskId(id)) {
       lines.push('Check charge: cue credit usage --task ' + id);
     }
@@ -138,7 +145,7 @@ export async function runCredit(args, { apiKey, loadCredential, fetch: request =
     const data = await response.json().catch(() => undefined);
     const matchesTask = data?.task_id === task && ['search', 'research', 'reader'].includes(data?.kind)
       && (!Object.hasOwn(data, 'resolved_kind') || data.resolved_kind === data.kind);
-    const display = balance ? formatBalance(data) : matchesTask ? formatBilling(data.billing) : undefined;
+    const display = balance ? formatBalance(data) : matchesTask ? formatBilling(data.billing, data.kind) : undefined;
     if (display === undefined) {
       return failure(json, 1, 'invalid_response', 'Cue returned an invalid credit response.');
     }
