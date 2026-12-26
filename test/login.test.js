@@ -262,3 +262,29 @@ test('unknown credential exceptions cannot inject diagnostic labels', async () =
   assert.ok(!result.stdout.includes(key));
   assert.match(JSON.parse(result.stdout).error.message, /\(open\)/);
 });
+
+test('noninteractive credential store failures explain recovery without leaking native details', async () => {
+  const cause = Object.assign(new Error('Platform failure: User interaction is not allowed. ' + key), {
+    code: 'GenericFailure',
+  });
+  for (const stage of ['read', 'write']) {
+    const fail = async () => { throw Object.assign(new Error(key), { stage, cause }); };
+    const result = await runLogin(['--json'], {
+      env: { CUE_HOME: '/cue-fixture-simulated-vault' },
+      fetch: async () => Response.json(device),
+      printUrl: () => assert.fail('must not print the authorization link'),
+      openVault: async () => ({ access: fn => fn({
+        read: stage === 'read' ? fail : async () => undefined,
+        write: fail,
+      }) }),
+    });
+    assert.equal(result.exitCode, 3);
+    const { error } = JSON.parse(result.stdout);
+    assert.equal(error.code, 'secure_store_unavailable');
+    assert.ok(error.message.includes(stage + ', interaction_not_allowed'));
+    assert.match(error.message, /CUE_API_KEY/);
+    for (const value of [key, device.user_code, device.device_code, 'Platform failure']) {
+      assert.ok(!JSON.stringify(result).includes(value));
+    }
+  }
+});
