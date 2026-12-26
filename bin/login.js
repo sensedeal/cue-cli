@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 
 import { failure } from './api.js';
-import { loadRuntimeCueCredential, openCueVault, usableDeviceCredential } from './credential-vault.js';
+import { credentialStoreError, loadRuntimeCueCredential, openCueVault, usableDeviceCredential } from './credential-vault.js';
 import { loadCueCredential } from './credentials.js';
 import { runCredit } from './credit.js';
 import { describeDeviceAuthorization, pollDeviceAuthorization, revokeDeviceKey, startDeviceAuthorization } from './device-auth.js';
@@ -42,7 +42,6 @@ const messages = {
   invalid_grant: [1, 'The device authorization is no longer available. Run cue login to start again.'],
   invalid_response: [1, 'Cue returned an invalid authorization response.'],
   unavailable: [1, 'Cue authorization is temporarily unavailable.'],
-  secure_store_unavailable: [3, 'Unlock the system credential store, or configure an existing Cue API Key.'],
 };
 
 async function validateCredential(apiKey, source, request) {
@@ -101,26 +100,8 @@ function showStatus(result, json) {
 }
 
 function storageError(json, error) {
-  const stage = ['profile', 'lock', 'read', 'write', 'clear'].includes(error?.stage) ? error.stage : 'open';
-  // Only report known categories. Native errors can contain paths or credentials.
-  const reason = error?.cause ?? error;
-  if (reason?.code === 'GenericFailure' && /user interaction is not allowed/i.test(reason.message)) {
-    const guidance = zh
-      ? '当前进程无法与系统凭据库交互。请在本机桌面解锁登录钥匙串后，使用相同配置重试。无人值守时可通过 CUE_API_KEY 提供已有的 API Key。'
-      : 'The system credential store cannot prompt in this session. Unlock the login keychain on the desktop and retry with the same profile. For unattended use, supply an existing API key via CUE_API_KEY.';
-    return failure(json, 3, 'secure_store_unavailable', guidance + ' (' + stage + ', interaction_not_allowed)');
-  }
-  const denied = ['EACCES', 'EPERM'].includes(reason?.code)
-    || (reason?.code === 'GenericFailure' && /unable to obtain authorization|access denied/i.test(reason.message));
-  const detail = denied ? 'access_denied'
-    : ['EROFS', 'ENOSPC', 'ENOTDIR', 'ERR_DLOPEN_FAILED', 'GenericFailure'].includes(reason?.code)
-      ? reason.code : '';
-  const message = denied && stage === 'write'
-    ? (zh ? '系统拒绝保存登录信息。请在可访问系统凭据库的终端使用相同配置运行 cue login，然后在原客户端运行 cue login status。'
-      : 'The system denied saving sign-in information. Run cue login in a terminal with access to the credential store using the same profile, then run cue login status in the client.')
-    : (zh ? '无法访问系统凭据存储，请检查当前用户权限。' : messages.secure_store_unavailable[1]);
-  const diagnostic = [stage, detail].filter(Boolean).join(', ');
-  return failure(json, 3, 'secure_store_unavailable', message + ' (' + diagnostic + ')');
+  const { code, message } = credentialStoreError(error);
+  return failure(json, 3, code, message);
 }
 
 async function localStatus(env, openVault, legacy, now, json) {

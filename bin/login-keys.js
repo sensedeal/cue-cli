@@ -57,7 +57,7 @@ export async function runLoginKeys(args, { loadCredential, authorize, fetch: req
   if (help) return { exitCode: 0, stdout: usage };
 
   let credential = await loadCredential?.();
-  if (credential?.error?.code === 'unsupported_api_environment') {
+  if (['unsupported_api_environment', 'secure_store_unavailable'].includes(credential?.error?.code)) {
     return failure(json, 3, credential.error.code, credential.error.message);
   }
   if (authorize && !deviceKey.test(credential?.apiKey ?? '') && credential?.source !== 'explicit') {
