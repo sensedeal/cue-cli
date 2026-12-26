@@ -394,3 +394,24 @@ test('distinguishes buddy selection errors from key and submission conflicts wit
     assert.notEqual(response.exitCode, 0);
   }
 });
+
+test('shows a running Research subtotal without requesting a second billing read', async () => {
+  for (const amount of ['0.0000', '3.0400']) {
+    const billing = { status: 'pending', credits_charged_so_far: amount };
+    const snapshot = { id: preview.id, kind: 'research', status: 'running', billing };
+    const calls = [];
+    const fetch = async (url, options) => {
+      calls.push([options.method, url.pathname]);
+      return Response.json(snapshot);
+    };
+    const args = ['--task', snapshot.id, '--no-wait'];
+    const text = await runResearch(args, { apiKey, fetch });
+    assert.equal(text.exitCode, 0);
+    assert.ok(text.stdout.includes('Posted subtotal: ' + amount + ' credits (not final).'));
+    assert.match(text.stdout, /Resume with cue research/);
+    assert.doesNotMatch(text.stdout, /Credits charged:/);
+    const json = await runResearch([...args, '--json'], { apiKey, fetch });
+    assert.deepEqual(JSON.parse(json.stdout), snapshot);
+    assert.deepEqual(calls, Array(2).fill(['GET', '/api/v1/cue/tasks/' + snapshot.id]));
+  }
+});

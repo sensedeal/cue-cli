@@ -153,8 +153,13 @@ function render(snapshot, json, interactionKey) {
       + '\nPaid research starts after approval.' };
   }
   if (snapshot.status !== 'completed') {
-    return { exitCode, stdout: 'Research task ' + snapshot.id + ' is ' + snapshot.status
-      + '. Resume with cue research --task ' + snapshot.id };
+    const lines = ['Research task ' + snapshot.id + ' is ' + snapshot.status
+      + '. Resume with cue research --task ' + snapshot.id];
+    if (snapshot.status === 'running' && snapshot.billing?.status === 'pending'
+      && snapshot.billing.credits_charged_so_far !== undefined) {
+      appendCredits(lines, snapshot);
+    }
+    return { exitCode, stdout: lines.join('\n') };
   }
   const { report } = snapshot.result;
   const body = researchReportBody(report?.content);
