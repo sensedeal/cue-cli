@@ -157,7 +157,8 @@ function render(snapshot, json, interactionKey) {
       + '. Resume with cue research --task ' + snapshot.id];
     if (snapshot.status === 'running' && snapshot.billing?.status === 'pending'
       && snapshot.billing.credits_charged_so_far !== undefined) {
-      appendCredits(lines, snapshot);
+      const { id, kind, billing } = snapshot;
+      appendCredits(lines, { id, kind, billing });
     }
     return { exitCode, stdout: lines.join('\n') };
   }
