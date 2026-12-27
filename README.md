@@ -19,6 +19,8 @@ If `cue reader --task <ID> --no-wait --json` returns `result.availability: "loca
 
 Save the content or download the file when it is ready. If `result.availability` is `expired`, checking the original task will not restore the content. Check for a saved copy first. Submitting the source again may incur another charge.
 
+With the unified MCP server, use `cue_task` to check the original task. Replay matching includes both the URL and the requested detail level. When `replayed: true`, the settled amount belongs to the original task. If the content has expired or you see `reader_result_unavailable`, check your saved copy first. Only to request a fresh parse, pass the `after_task_id` from the previous terminal MCP result for the same input to `cue_reader`. This starts a new task and may incur another charge.
+
 If `cue --help` lists `update`, interactive commands check for a newer stable release once a day and ask before updating the global npm installation. Press Enter to skip. Use `cue update` to check now. `cue update --json` reads the daily check without installing. Only use `update_available` when `check_status=ok`. A status of `failed` means no valid version was retrieved. `checked=false` indicates a cached result. Regular JSON commands never prompt for updates.
 
 ## Sign in
@@ -72,6 +74,8 @@ cue reader --task "$ID" --json
 ```
 
 Use `cue credit usage --task "$ID" --json` to check the original charge. An unavailable charge is still unknown.
+
+The CLI, MCP `cue_task` and `GET /api/v1/cue/tasks/{id}/billing` refer to the same bill. Use `credits_charged` when the status is `settled`. The running subtotal `credits_charged_so_far` is already included in the final amount. Older tasks with incomplete usage records may remain `pending` or `unavailable` even after completion. Keep the task ID for support and avoid resubmitting to check a charge.
 
 ## Command help
 
