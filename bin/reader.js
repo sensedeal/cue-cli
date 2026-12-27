@@ -187,7 +187,7 @@ function renderLocalResult(snapshot, { billing, ...result }, json) {
 }
 
 export async function runReader(args, {
-  apiKey, loadCredential, authorize, reserveSubmission, onProgress, onLocalReaderAccepted, fetch: request = globalThis.fetch,
+  apiKey, loadCredential, authorize, reserveSubmission, onProgress, onReaderTask, onLocalReaderAccepted, fetch: request = globalThis.fetch,
   waitMs = 60000, pollIntervalMs = 1000, cwd, env = process.env, parseLocalFile, resumeLocalOperation,
 } = {}) {
   let parsed;
@@ -269,6 +269,7 @@ export async function runReader(args, {
     body: { kind: 'reader', input }, idempotencyKey,
   });
   if (!accepted.snapshot) return requestFailure(json, accepted, task, isLocal);
+  onReaderTask?.(accepted.snapshot.id);
   const delivered = result => ({ ...result, confirmDelivery: reservation?.confirmDelivery });
   if (noWait) return delivered(render(accepted.snapshot, json));
   const { snapshot: initialSnapshot } = accepted;
