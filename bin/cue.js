@@ -66,6 +66,29 @@ async function writeLine(stream, line) {
   await new Promise((resolve, reject) => stream.write(`${line}\n`, error => error ? reject(error) : resolve()));
 }
 
+async function deliver(result, readerTask) {
+  // A failed write reports through both the callback and the stream error event.
+  if (readerTask) process.stdout.once('error', () => {});
+  try {
+    await writeLine(process.stdout, result.stdout);
+  } catch (error) {
+    if (!readerTask) throw error;
+    process.stderr.once('error', () => {});
+    await writeLine(process.stderr, zh
+      ? `解析结果输出失败。请在原设备续查，勿重新提交。cue reader --task ${readerTask}`
+      : `Reader output failed. Resume on this device without resubmitting: cue reader --task ${readerTask}`).catch(() => {});
+    process.exitCode = 1;
+    return;
+  }
+  await writeLine(process.stderr, result.stderr);
+  try {
+    await result.confirmDelivery?.();
+  } catch {
+    await writeLine(process.stderr, 'Cue kept the local submission recovery state.');
+  }
+  process.exitCode = result.exitCode;
+}
+
 async function askTerminal(prompt, introduction) {
   const terminal = createInterface({ input: process.stdin, output: process.stderr });
   const stop = new AbortController();
@@ -134,6 +157,7 @@ if (args[0] === 'update') {
   const sessionCommand = args[0] === 'login' && (['status', 'logout'].includes(args[1]) || args.includes('--wait'));
   const check = interactive && !sessionCommand && !args.some(arg => ['--json', '--no-wait', '--help', '-h'].includes(arg))
     ? checkUpdate().catch(() => undefined) : undefined;
+  let readerTask;
   const result = await command(command === runQuestion ? args : args.slice(keysRequested ? 2 : 1), {
     loadCredential: () => loadRuntimeCueCredential(process.env),
     authorize: options => authorizeTask({ ...options, onPending }),
@@ -143,6 +167,7 @@ if (args[0] === 'update') {
       ? form => collectAnswers(form, askTerminal) : undefined,
     readInput: process.stdin.isTTY ? undefined : () => readResearchInput(process.stdin),
     onPending,
+    onReaderTask: id => { readerTask = id; },
     onLocalReaderAccepted: process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY ? taskId => {
       console.error(zh ? `内容解析任务已受理，续查请运行 cue reader --task ${taskId}` : `Cue Reader task ${taskId} was accepted. To check or resume, run: cue reader --task ${taskId}`);
     } : undefined,
@@ -150,15 +175,8 @@ if (args[0] === 'update') {
       console.error(status === 'preparing' ? (zh ? '正在准备任务…' : 'Cue is preparing your request…') : runningMessages[kind]);
     } : undefined,
   });
-  await writeLine(process.stdout, result.stdout);
-  await writeLine(process.stderr, result.stderr);
-  try {
-    await result.confirmDelivery?.();
-  } catch {
-    await writeLine(process.stderr, 'Cue kept the local submission recovery state.');
-  }
-  process.exitCode = result.exitCode;
-  if (check && result.exitCode === 0) {
+  await deliver(result, readerTask);
+  if (check && process.exitCode === 0) {
     try {
       const update = await check;
       if (update) await writeLine(process.stderr, await offerUpdate(update, askTerminal, zh));

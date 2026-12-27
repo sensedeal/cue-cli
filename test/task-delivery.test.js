@@ -54,7 +54,7 @@ globalThis.fetch = async (url, request) => {
 
 async function cli(task, {
   args = ['--task', task.id, '--no-wait'], stdout = true, stderr = true,
-  credential = key,
+  credential = key, brokenOutput = false,
 } = {}) {
   const temp = mkdtempSync(join(tmpdir(), 'cue-test-delivery-'));
   try {
@@ -63,7 +63,12 @@ async function cli(task, {
     const trace = join(temp, 'trace');
     const preload = join(temp, 'preload.mjs');
     writeFileSync(trace, '');
-    writeFileSync(preload, transport);
+    writeFileSync(preload, transport + (brokenOutput ? `
+      import { Writable } from 'node:stream';
+      Object.defineProperty(process, 'stdout', { value: new Writable({
+        write(chunk, encoding, done) { done(new Error('closed output')); },
+      }) });
+    ` : ''));
     writeFileSync(join(temp, 'fixture.json'), JSON.stringify({
       task, stdout, stderr, trace, key: credential,
     }));
@@ -234,5 +239,18 @@ test('unsettled tasks show a read-only billing command without starting another 
       assert.doesNotMatch(result.stdout, /Credits charged:/);
       assert.deepEqual(result.calls, [['GET', resume(task)]]);
     }
+  }
+});
+
+test('Reader output failure gives the original resume command without another submission', async () => {
+  const task = { id: 'task_reader', kind: 'reader', status: 'completed',
+    result: { detail: 'text', media_type: 'text/markdown', text: 'private content' } };
+  for (const args of [['https://example.com', '--json'], ['--task', task.id]]) {
+    const result = await cli(task, { args, brokenOutput: true });
+    assert.equal(result.code, 1);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /cue reader --task task_reader/);
+    assert.doesNotMatch(result.stderr, /closed output|private content|node:|synthetic_delivery/);
+    assert.equal(result.calls.filter(([method]) => method === 'POST').length, args.includes('--task') ? 0 : 1);
   }
 });
