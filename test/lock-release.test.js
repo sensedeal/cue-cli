@@ -93,3 +93,23 @@ test('overlapping stale removals serialize before directory replacement', { skip
   await second;
   assert.deepEqual(await readdir(directory), ['.cue-released-lock']);
 });
+
+test('a killed releaser leaves its original submission recoverable', async t => {
+  const { directory, args } = await setup(t);
+  if (process.platform === 'win32') t.mock.restoreAll();
+  const original = await reserveSubmission(args);
+  const key = (await readdir(directory)).find(name => name.endsWith('.key'));
+  const lock = join(directory, key + '.lock');
+  await mkdir(lock);
+  await utimes(lock, 1, 1);
+  const { lstat, writeFile } = await import('node:fs/promises');
+  const { ino, birthtimeMs } = await lstat(lock);
+  const { spawnSync } = await import('node:child_process');
+  const child = spawnSync(process.execPath, ['-e', '']);
+  assert.equal(child.status, 0);
+  await writeFile(join(directory, `.cue-retiring-${ino}-${birthtimeMs}-${child.pid}-abandoned`), '');
+  const retry = await reserveSubmission(args);
+  assert.equal(original.idempotencyKey, retry.idempotencyKey);
+  await retry.confirmDelivery();
+  assert.ok((await readdir(directory)).length <= 1);
+});
