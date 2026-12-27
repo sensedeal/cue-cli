@@ -1,3 +1,4 @@
+import { lockFs } from './lock-fs.js';
 import { stateTransaction } from './managed-state.js';
 import { createHash } from 'node:crypto';
 import { mkdir, realpath } from 'node:fs/promises';
@@ -76,6 +77,7 @@ export async function openCueVault(env, { readOnly = false } = {}) {
         return stateTransaction(env, run, 'login');
       }
       const release = await atStage('lock', () => lockfile.lock(directory, {
+        fs: lockFs,
         lockfilePath: join(directory, '.cue-device-login.lock'),
         stale: 60000,
         update: 15000,
