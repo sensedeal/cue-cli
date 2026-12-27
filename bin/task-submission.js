@@ -1,3 +1,4 @@
+import { lockFs } from './lock-fs.js';
 import { reserveManaged } from './managed-state.js';
 import { createHmac, randomUUID } from 'node:crypto';
 import { lstat, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
@@ -44,6 +45,7 @@ export async function writePrivateRecord(path, value) {
 
 export async function withSubmissionLock(path, action) {
   const release = await lockfile.lock(path, {
+    fs: lockFs(),
     realpath: false,
     retries: { retries: 3, minTimeout: 100, maxTimeout: 400 },
   });
