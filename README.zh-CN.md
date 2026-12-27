@@ -90,3 +90,14 @@ cue reader --help
 cue credit --help
 cue credit usage --help
 ```
+
+## 场景技能
+
+基于 Cue 的通用心技能在 [huhoo/cue-awesome](https://github.com/huhoo/cue-awesome)：88 枚独立技能，覆盖 A 股披露分析、年报分析、公司研究、尽调清单、合同条款、长文翻译等。每个数字挂逐字来源锚，每枚自带机检门禁——无来源的稿子会被拒收。
+
+```sh
+# 单装一枚
+npx skills add huhoo/cue-awesome --skill cn-annual-report-analyst
+# 或列出全部
+npx skills add huhoo/cue-awesome
+```

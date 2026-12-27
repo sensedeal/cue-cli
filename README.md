@@ -90,3 +90,14 @@ cue reader --help
 cue credit --help
 cue credit usage --help
 ```
+
+## Scene skills
+
+Ready-made skills built on top of Cue sit in [huhoo/cue-awesome](https://github.com/huhoo/cue-awesome) — 88 standalone skills for A-share disclosure analysis, annual reports, company profiles, due-diligence checklists, contract clauses, long-document translation and more. Every figure carries a verbatim source anchor and each skill ships a machine-checked gate that refuses unsourced drafts.
+
+```sh
+# Install a single skill
+npx skills add huhoo/cue-awesome --skill cn-annual-report-analyst
+# Or list them all
+npx skills add huhoo/cue-awesome
+```
