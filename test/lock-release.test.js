@@ -57,3 +57,39 @@ test('an active lock is never retired in a restricted host', async t => {
   assert.equal(ran, false);
   assert.deepEqual(await readdir(directory), ['active.key.lock']);
 });
+
+test('a delayed stale observer cannot retire a replacement lock', async t => {
+  const { directory } = await setup(t);
+  if (process.platform === 'win32') t.mock.restoreAll();
+  const { lockFs } = await import('../bin/lock-fs.js');
+  const { promisify } = await import('node:util');
+  const staleObserver = lockFs();
+  const path = join(directory, 'example.key');
+  await mkdir(path + '.lock', { recursive: true });
+  await utimes(path + '.lock', 1, 1);
+  await promisify(staleObserver.stat)(path + '.lock');
+  await withSubmissionLock(path, async () => {
+    await assert.rejects(promisify(staleObserver.rmdir)(path + '.lock'), { code: 'ELOCKED' });
+    assert.ok((await readdir(directory)).includes('example.key.lock'));
+  });
+});
+
+test('overlapping stale removals serialize before directory replacement', { skip: process.platform === 'win32' }, async t => {
+  const { directory } = await setup(t);
+  const { lockFs } = await import('../bin/lock-fs.js');
+  const { promisify } = await import('node:util');
+  const path = join(directory, 'example.key.lock');
+  await mkdir(path, { recursive: true });
+  await utimes(path, 1, 1);
+  const a = lockFs(), b = lockFs();
+  await Promise.all([a, b].map(adapter => promisify(adapter.stat)(path)));
+  const denied = fs.rmdir;
+  let second;
+  t.mock.method(fs, 'rmdir', (name, done) => {
+    second = assert.rejects(promisify(b.rmdir)(path), { code: 'ELOCKED' });
+    second.finally(() => denied(name, done));
+  }, { times: 1 });
+  await promisify(a.rmdir)(path);
+  await second;
+  assert.deepEqual(await readdir(directory), ['.cue-released-lock']);
+});

@@ -77,7 +77,7 @@ export async function openCueVault(env, { readOnly = false } = {}) {
         return stateTransaction(env, run, 'login');
       }
       const release = await atStage('lock', () => lockfile.lock(directory, {
-        fs: lockFs,
+        fs: lockFs(),
         lockfilePath: join(directory, '.cue-device-login.lock'),
         stale: 60000,
         update: 15000,

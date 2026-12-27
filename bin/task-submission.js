@@ -45,7 +45,7 @@ export async function writePrivateRecord(path, value) {
 
 export async function withSubmissionLock(path, action) {
   const release = await lockfile.lock(path, {
-    fs: lockFs,
+    fs: lockFs(),
     realpath: false,
     retries: { retries: 3, minTimeout: 100, maxTimeout: 400 },
   });
