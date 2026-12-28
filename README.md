@@ -51,7 +51,7 @@ If `cue --help` lists the plain question form and the service has enabled routin
 cue "What was the latest quarterly revenue for CATL?" --json
 ```
 
-For new questions, search and research, `--json` requests a structured document in the task snapshot. Read `result.document` when present. Older tasks and tasks without a valid structured document may only contain `result.answer` or `result.report`. The document represents the same answer or report. Use each table’s column definitions to read its rows, and check units and source links. Column keys can vary across answers. Resuming a task reads its original result. After a disconnect, retrying the same command preserves the original request. Changing `--json` only changes how the CLI displays the recovered result.
+For new questions, search and research, `--json` requests a structured document in the task snapshot. Read `result.document` when present. Older tasks and tasks without a valid structured document may only contain `result.answer` or `result.report`. If the CLI reports `invalid_response`, keep the original task ID and stop; never pay for a new task to repair delivery. The document represents the same answer or report. Use each table’s column definitions to read its rows, and check units and source links. Column keys can vary across answers. Resuming a task reads its original result. With a task ID, resume that task. Retry the original command only if the CLI lost the server response and still has its pending submission. Keep the same environment and input to reuse the original key and format. If only the CLI output was lost or delivery is uncertain, check history and stop before resubmitting.
 
 Check `resolved_kind` for `search` or `research`. Research starts immediately by default and can spend credits. Agents should check spending authorization before submitting a question. If the service returns `auto_route_disabled`, choose an explicit command below. The CLI will not resubmit in another mode.
 
@@ -62,6 +62,23 @@ Check `resolved_kind` for `search` or `research`. Research starts immediately by
 - **Content parsing** · `cue reader https://cuecue.cn` parses a web page, and `cue reader ./notes.pdf` parses a local file. Installing Cue CLI also installs Omni Reader Bridge for local file parsing.
 
 Each research request runs once. Manage recurring reports on the Cue website or in your external agent. Use the original scheduler to pause or resume an existing plan. Each agent trigger can run one ordinary research task.
+
+### Answer a form on the same research task
+
+Use `cue research "$QUESTION" --clarify --json` only for an authorized request to clarify first. Request a structured report with `--json` on initial submission. For an existing task, `cue research --task "$ID" --json` reads the original snapshot; it cannot add a document.
+
+If `status` is `needs_confirmation` and `confirmation.form` exists, present the questions and wait for the user's answers. Here `task` is the current CLI response with one choice and three example fields (text, radio and checkbox). Map the current `confirmation.form.fields[].key` values to the user's answers. Copy option text exactly. Even one checkbox option needs an array.
+
+```js
+const reply = {
+  action: "respond",
+  interaction_id: task.interaction_id,
+  choice_id: task.confirmation.choices[0].id,
+  answers: { f0: "Example", f1: "2025", f2: ["Sales", "Margin"] }
+};
+```
+
+After approval, pass `JSON.stringify(reply)` to `cue research --json` on stdin in the original account and environment. Omit the question, `--task` and `--clarify`. This continues the task and may start paid work. Keep the top-level `interaction_id` private and unchanged. If a field or option cannot be preserved, stop. Only if the user explicitly asks to skip, omit `answers` and send `"disposition":"proceed_best_effort"` instead. If delivery is uncertain, read the original ID. Do not confirm again. MCP's `after_task_id` does not belong in CLI responses or polling.
 
 ## Resume a task
 
