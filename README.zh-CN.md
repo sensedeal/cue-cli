@@ -51,7 +51,7 @@ Cue CLI 随包安装 Reader Bridge，无需单独安装。
 cue "宁德时代最近一期营收和同比增速是多少？" --json
 ```
 
-直接提问、数据快查和深度调研新建任务时，`--json` 会请求结构化内容。优先读取 `result.document`。旧任务或结构化文档校验失败时，读取原有的 `result.answer` 或 `result.report`。文档与正文来自同一次回答或报告。表格列键可能随回答变化，请根据每张表的列定义读取数据，并核对单位和来源链接。续查只读取原任务结果。断线后重复原命令会沿用首次请求，切换 `--json` 只改变本次显示方式。
+直接提问、数据快查和深度调研新建任务时，`--json` 会请求结构化内容。任务完成后按类型读取 `result.document`。成功回包缺少该字段时，可读取原 `result.answer` 或 `result.report`。若 CLI 报 `invalid_response`，保留原任务号并停止，不得付费重建。文档与正文来自同一次回答或报告。表格列键可能随回答变化，请根据每张表的列定义读取数据，并核对单位和来源链接。续查只读取原任务结果。已知编号请按原号续查。只在 CLI 未收到服务端回执且仍有原待提交记录时，以同环境和同输入恢复原操作，沿用原键和首次格式。若只是丢了 CLI 输出或投递不明，先查历史，勿自动重提。
 
 查看 `resolved_kind`。数据快查返回 `search`。深度调研返回 `research`。默认直接执行，可能消耗积分。Agent 应在提交问题前确认有权使用积分。遇到 `auto_route_disabled` 时，请自行选择下面的显式命令。客户端不会替你换模式重新提交。
 
@@ -62,6 +62,23 @@ cue "宁德时代最近一期营收和同比增速是多少？" --json
 - **内容解析** · `cue reader https://cuecue.cn` 解析网页，`cue reader ./notes.pdf` 解析本地文件。CLI 安装时会一并安装 Omni Reader Bridge，供本地文件解析使用。
 
 每次调研只执行一次。定时早报可在 Cue 站内或外部 Agent 中设置。已有计划请回到创建它的地方暂停、恢复或查看历史。外部 Agent 每次触发时调用一次普通调研即可。
+
+### 在原调研上回答表单
+
+只有用户要求先澄清且已授权时，才用 `cue research "$QUESTION" --clarify --json`。首次加 `--json` 可请求结构化报告。已有任务只用 `cue research --task "$ID" --json` 读取，不能靠续查补申请结构化内容。
+
+当 `status` 为 `needs_confirmation` 且有 `confirmation.form`，请展示实际问题与选项并等用户答复。以下假设 `task` 是本次返回，有一个选项和三个字段（文本、单选、多选），样例答案只表示类型。用 `confirmation.form.fields[].key` 对应用户答案，按原文传入选项，多选只有一个值时也传数组。
+
+```js
+const reply = {
+  action: "respond",
+  interaction_id: task.interaction_id,
+  choice_id: task.confirmation.choices[0].id,
+  answers: { f0: "Example", f1: "2025", f2: ["Sales", "Margin"] }
+};
+```
+
+用户确认后在原账号、原环境将 `JSON.stringify(reply)` 作为标准输入交给 `cue research --json`，命令行不带问题、`--task` 或 `--clarify`。这会续答原单，可能开始计费。请原样使用顶层 `interaction_id`，勿手工拼接或公开。如果无法保留原题选项或答案，先停下。仅当用户明确要求跳过时才去掉 `answers`，改传 `"disposition":"proceed_best_effort"`。确认回包丢失时按原号续查，勿重发。MCP 的 `after_task_id` 不能用于 CLI 续答或轮询。
 
 ## 续查任务
 

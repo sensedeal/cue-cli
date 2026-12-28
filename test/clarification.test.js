@@ -78,6 +78,11 @@ test('read-only lookup restores the form and JSON responds on the same task only
     readInput: async () => JSON.stringify({ action: 'respond', interaction_id, choice_id: 'start', ...extra }) });
   for (const extra of [{}, { answers: {} }, { answers: { f3: 'x' } }, { answers: { f2: 'Sales' } },
     { answers, disposition: 'proceed_best_effort' }]) assert.equal((await reply(extra)).exitCode, 2);
+  for (const extra of [{ task_id: 'task_' + 'f'.repeat(32) }, { after_task_id: id },
+    { plan_revision: 'stale' }, { query: 'another question' }, { clarify: true }]) {
+    assert.equal((await reply({ answers, ...extra })).exitCode, 2);
+    assert.equal(calls.length, 1);
+  }
   await reply({ answers });
   assert.deepEqual(calls.slice(1), [['POST', '/api/v1/cue/tasks/' + id + '/confirm', { ...base, disposition: 'answer', answers }]]);
 });

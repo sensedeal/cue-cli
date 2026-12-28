@@ -43,7 +43,8 @@ export function researchInteraction(snapshot, apiKey) {
 export function researchResponse(input, apiKey, now = Date.now()) {
   if (typeof input !== 'string' || Buffer.byteLength(input) > maxResearchRequestBytes) return undefined;
   try {
-    const { action, interaction_id: id, choice_id: choice, answers, disposition } = JSON.parse(input);
+    const { action, interaction_id: id, choice_id: choice, answers, disposition, ...extra } = JSON.parse(input);
+    if (Object.keys(extra).length) return undefined;
     if (action !== 'respond' || !isTaskId(choice) || typeof id !== 'string') return undefined;
     const match = interactionPattern.exec(id);
     if (!match) return undefined;
