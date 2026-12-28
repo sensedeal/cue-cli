@@ -231,8 +231,11 @@ test('login status reports the store stage without exposing internal errors', as
   assert.equal((await runLogin(['--json', '--wait'], options)).exitCode, 2);
 });
 
-test('reports a denied vault write without exposing private exception details or an unusable URL', async () => {
-  const cause = Object.assign(new Error('Platform failure: Unable to obtain authorization for this operation. ' + key), {
+for (const [reason, detail] of [
+  ['Unable to obtain authorization for this operation.', 'access_denied'],
+  ['Unknown native write error.', 'GenericFailure'],
+]) test(`explains vault write recovery without exposing private details or a URL (${detail})`, async () => {
+  const cause = Object.assign(new Error('Platform failure: ' + reason + key), {
     code: 'GenericFailure',
   });
   for (const args of [['--wait'], ['--json']]) {
@@ -247,7 +250,9 @@ test('reports a denied vault write without exposing private exception details or
     });
     assert.equal(result.exitCode, 3);
     if (result.stdout) assert.equal(JSON.parse(result.stdout).error.code, 'secure_store_unavailable');
-    assert.match(result.stderr ?? result.stdout, /write, access_denied/);
+    assert.ok((result.stderr ?? result.stdout).includes('write, ' + detail));
+    assert.match(result.stderr ?? result.stdout, /cue login --wait/);
+    assert.match(result.stderr ?? result.stdout, /cue login status/);
     for (const value of [key, device.user_code, device.device_code, 'Platform failure']) {
       assert.ok(!JSON.stringify(result).includes(value));
     }

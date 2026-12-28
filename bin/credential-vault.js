@@ -24,9 +24,9 @@ export function credentialStoreError(error) {
   const detail = denied ? 'access_denied'
     : ['EROFS', 'ENOSPC', 'ENOTDIR', 'ERR_DLOPEN_FAILED', 'GenericFailure'].includes(reason?.code)
       ? reason.code : '';
-  const message = denied && stage === 'write'
-    ? (zh ? '系统拒绝保存登录信息。请在可访问系统凭据库的终端使用相同配置运行 cue login，然后在原客户端运行 cue login status。'
-      : 'The system denied saving sign-in information. Run cue login in a terminal with access to the credential store using the same profile, then run cue login status in the client.')
+  const message = stage === 'write' && (denied || detail === 'GenericFailure')
+    ? (zh ? '无法保存登录信息。请在本机桌面终端使用相同的 Cue 配置运行 cue login --wait，完成授权后回到原客户端运行 cue login status。'
+      : 'Could not save sign-in information. Run cue login --wait in a desktop terminal with the same Cue profile, then run cue login status in the original client.')
     : (zh ? '无法访问系统凭据存储，请检查当前用户权限。' : 'Unlock the system credential store, or configure an existing Cue API Key.');
   const diagnostic = [stage, detail].filter(Boolean).join(', ');
   return { code, message: message + ' (' + diagnostic + ')' };
