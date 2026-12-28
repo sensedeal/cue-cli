@@ -66,13 +66,23 @@ async function retire(path, observed, owner) {
     const current = await lstat(path);
     if (!current.isDirectory() || !sameDirectory(observed, current)
         || (!owner && current.mtimeMs !== observed.mtimeMs)) throw busy();
-    const error = await new Promise(resolve => fs.rmdir(path, resolve));
-    if (!error) return;
-    if (process.platform === 'win32' || !['EPERM', 'EACCES'].includes(error.code)
-        || (await readdir(path)).length) throw error;
-    // Some hosts deny removing even empty directories but allow renames.
-    await rename(path, join(dirname(path), '.cue-released-lock')).catch(() => { throw error; });
+    try {
+      await new Promise((resolve, reject) => {
+        fs.rmdir(path, error => error ? reject(error) : resolve());
+      });
+      return;
+    } catch (error) {
+      // Managed hosts can throw or callback with a plain Error (no errno).
+      if (process.platform === 'win32' || !(error instanceof Error)
+          || ![undefined, 'EPERM', 'EACCES'].includes(error.code)) throw error;
+      const latest = await lstat(path);
+      if (!latest.isDirectory() || !sameDirectory(current, latest)
+          || latest.mtimeMs !== current.mtimeMs || (await readdir(path)).length) throw error;
+      await rename(path, join(directory, '.cue-released-lock')).catch(() => { throw error; });
+    }
   } finally {
-    await unlink(guard);
+    // This advisory marker belongs to the old inode. Cleanup must not mask
+    // a lock failure or turn a completed release into a failed login.
+    try { await unlink(guard); } catch { /* same as a killed releaser */ }
   }
 }

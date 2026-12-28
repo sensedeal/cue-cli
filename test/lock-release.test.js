@@ -113,3 +113,48 @@ test('a killed releaser leaves its original submission recoverable', async t => 
   await retry.confirmDelivery();
   assert.ok((await readdir(directory)).length <= 1);
 });
+
+for (const mode of ['callback', 'throw']) {
+  test(`device login can relock when a host denies removal without a code (${mode})`, { skip: process.platform === 'win32' }, async t => {
+    const { args } = await setup(t);
+    const { default: lockfile } = await import('proper-lockfile');
+    const { lockFs } = await import('../bin/lock-fs.js');
+    const { syncBuiltinESMExports } = await import('node:module');
+    const home = args.env.CUE_HOME;
+    const lockfilePath = join(home, '.cue-device-login.lock');
+    t.mock.method(fs, 'rmdir', (path, done) => {
+      const error = new Error('host refused directory removal');
+      if (mode === 'throw') throw error;
+      done(error);
+    });
+    const unlink = fs.promises.unlink;
+    t.mock.method(fs.promises, 'unlink', async path => {
+      if (path.includes('.cue-retiring-')) throw new Error('host refused marker cleanup');
+      return unlink(path);
+    });
+    syncBuiltinESMExports();
+    try {
+      for (let i = 0; i < 2; i++) {
+        const release = await lockfile.lock(home, { fs: lockFs(), lockfilePath });
+        await release();
+        assert.equal(fs.existsSync(lockfilePath), false);
+      }
+    } finally {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+  });
+}
+
+test('a plain host error cannot retire a successor created during release', async t => {
+  const { directory, args } = await setup(t);
+  t.mock.method(fs, 'rmdir', (path, done) => {
+    fs.renameSync(path, path + '.previous');
+    fs.mkdirSync(path);
+    done(new Error('host refused removal'));
+  });
+  await assert.rejects(reserveSubmission(args), { submissionStage: 'unlock' });
+  const files = await readdir(directory);
+  assert.equal(files.filter(name => name.endsWith('.lock')).length, 1);
+  assert.equal(files.includes('.cue-released-lock'), false);
+});
