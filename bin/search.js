@@ -13,18 +13,23 @@ const usage = zh ? `用法:
   cue search --task <ID> [--no-wait] [--json]
 
 数据快查只返回快答，不启动深度调研。
---no-wait  立即返回任务状态。已取得任务编号时用 --task 续查。
---json  返回一个 JSON 对象。若首次提交未收到回执，可重复原命令恢复。
--h, --help  显示帮助。` : `Usage:
+--no-wait  立即返回任务状态。
+--json  返回一个 JSON 对象。首次提交时请求结构化结果。
+-h, --help  显示帮助。
+
+已知任务编号时用 --task 续查。仅当 CLI 未收到回执且保留了待提交记录时，
+才在原环境重试原命令。否则可能新建付费任务。` : `Usage:
   cue search <question> [--no-wait] [--json]
   cue search --task <ID> [--no-wait] [--json]
 
 Options:
   -h, --help  Show this help.
   --no-wait   Return the current task snapshot immediately.
-  --json      Write one JSON object to stdout.
+  --json      Write one JSON object. Request structured results on first submission.
 
-Repeat the same command to recover a submission whose response was lost.`;
+Use --task if you have a task ID. Only repeat the original command in the same
+environment if the CLI lost the response and still has its pending submission.
+Otherwise you may start another paid task.`;
 
 const activeStatuses = ['preparing', 'running'];
 
