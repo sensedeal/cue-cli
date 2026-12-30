@@ -170,3 +170,23 @@ test('usage rejects invalid task references before reading credentials', async (
     assert.equal(result.exitCode, 2);
   }
 });
+
+test('Chinese terminals show task and balance labels without changing the API JSON', () => {
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import { appendCredits, runCredit } from '${new URL('../bin/credit.js', import.meta.url).href}';
+    const options = { apiKey: 'test', fetch: async () => Response.json(${JSON.stringify(balance)}) };
+    const lines = [(await runCredit([], options)).stdout];
+    for (const billing of [{ status: 'pending' }, { status: 'unavailable' }, { status: 'settled', credits_charged: '0.1340' }]) {
+      appendCredits(lines, { id: 'task_example', billing, balance: { status: 'available', balance: '32.50' } });
+    }
+    console.log(JSON.stringify([lines.join('\\n'), (await runCredit(['--json'], options)).stdout]));
+  `], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'zh_CN.UTF-8' } });
+  assert.equal(result.status, 0, result.stderr);
+  const [display, json] = JSON.parse(result.stdout);
+  assert.match(display, /可用积分：32\.50（共享钱包）/);
+  assert.match(display, /待结算/);
+  assert.match(display, /暂不可查/);
+  assert.match(display, /cue credit usage --task task_example/);
+  assert.match(display, /已扣积分：0\.1340/);
+  assert.deepEqual(JSON.parse(json), balance);
+});
