@@ -34,6 +34,12 @@ function formatBalance(data) {
     return undefined;
   }
 
+  if (zh) return [
+    `可用积分：${balance}${scope === 'shared' ? '（共享钱包）' : ''}`,
+    `订阅积分：${subscription}`,
+    `永久积分：${permanent}`,
+    `查询时间：${new Date(readAt).toISOString()}`,
+  ].join('\n');
   return [
     `Available credits: ${balance}${scope === 'shared' ? ' (shared wallet)' : ''}`,
     `Subscription: ${subscription}`,
@@ -45,7 +51,7 @@ function formatBalance(data) {
 function formatBilling(billing, kind) {
   const { status, credits_charged: charged } = billing ?? {};
   if (status === 'settled' && isCreditAmount(charged)) {
-    return `Credits charged: ${charged}`;
+    return zh ? `已扣积分：${charged}` : `Credits charged: ${charged}`;
   }
   if (['pending', 'unavailable'].includes(status) && charged === undefined) {
     const subtotal = billing.credits_charged_so_far;
@@ -55,6 +61,7 @@ function formatBilling(billing, kind) {
         ? `积分：待结算\n已入账小计：${subtotal} 积分（非最终金额）`
         : `Credits: pending\nPosted subtotal: ${subtotal} credits (not final).`;
     }
+    if (zh) return status === 'pending' ? '积分：待结算' : '积分：暂不可查';
     return `Credits: ${status}`;
   }
   return undefined;
@@ -64,11 +71,11 @@ export function appendCredits(lines, { id, kind, billing, balance }) {
   if (billing) {
     lines.push('', formatBilling(billing, kind));
     if (billing.status !== 'settled' && isTaskId(id)) {
-      lines.push('Check charge: cue credit usage --task ' + id);
+      lines.push((zh ? '查询扣费：' : 'Check charge: ') + 'cue credit usage --task ' + id);
     }
   }
-  if (balance?.status === 'available') lines.push('Available credits: ' + balance.balance);
-  else if (balance) lines.push('Credit balance is unavailable.');
+  if (balance?.status === 'available') lines.push((zh ? '可用积分：' : 'Available credits: ') + balance.balance);
+  else if (balance) lines.push(zh ? '积分余额暂不可查。' : 'Credit balance is unavailable.');
 }
 
 export function withValidatedBilling(snapshot) {
