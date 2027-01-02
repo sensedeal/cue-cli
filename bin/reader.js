@@ -15,6 +15,7 @@ const usage = zh ? `用法:
   cue reader --task <ID> [--no-wait] [--json]
 
 支持 API Key 或设备登录。解析公开网页链接或指定的本地文件。文件直接上传，无需另装 Bridge。
+网址解析正文最多缓存 10 分钟，请及时保存。结果过期后仍可用原任务号查账。
 --detail  默认 text，原文定位用 grounded，支持版面解析的 PDF 可用 layout。
 --no-wait  提交网址或续查时立即返回当前状态。本地文件首次解析请保持终端运行。
 --json  返回一个 JSON 对象。中断后在原设备上用 --task 续查，无需重新上传。
@@ -23,6 +24,7 @@ const usage = zh ? `用法:
   cue reader <PATH> [--detail <level>] [--json]
   cue reader --task <ID> [--no-wait] [--json]
 
+Save URL results immediately. Temporary content is cached for up to 10 minutes. Keep the task ID for billing.
 Reader accepts a Cue API Key or device authorization.
 Specify one local file to upload it to Cue. No directory access is granted.
 

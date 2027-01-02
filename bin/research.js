@@ -15,6 +15,7 @@ const usage = zh ? `用法:
   cue research --json [--no-wait] < response.json
 
 每次调用只提交一次调研，默认直接执行，可能消耗积分。
+希望先确认范围时请用 --clarify。保留任务编号，使用 cue credit usage --task <ID> 查账。
 --buddy  指定搭子完整名称，和 --clarify 二选一。
 --clarify  先澄清调研范围。
 --no-wait  提交后立即返回当前状态。
@@ -32,6 +33,7 @@ Options:
   --clarify   Ask follow-up questions before running one research task.
 
 Research starts immediately and may use credits. --no-wait still submits.
+Use --clarify to review the scope first. Save the ID for cue credit usage --task <ID>.
 For a JSON form, send action "respond", interaction_id, choice_id and answers on stdin.
 Each new request runs once.`;
 

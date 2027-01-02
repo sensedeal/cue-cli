@@ -17,7 +17,7 @@ Cue CLI 随包安装 Reader Bridge，无需单独安装。
 
 本地文件解析完成后，若 `cue reader --task <ID> --no-wait --json` 返回 `result.availability: "local"`，请在原设备上用同一账号运行 `cue reader --task <ID>` 取回正文。无需再次上传文件。
 
-拿到解析结果后，请及时保存正文或下载文件。若 `result.availability` 为 `expired`，续查原任务无法恢复正文。请先查看已保存的副本，重新提交原网址或文件可能再次消耗积分。
+网址解析完成后，请立即保存正文或下载文件。服务端临时正文最多缓存 10 分钟，排队、轮询和网络延迟会缩短取回时间。任务号可用于查账。若 `result.availability` 为 `expired`，续查原任务无法恢复正文。请先查看已保存的副本，重新提交原网址或文件可能再次消耗积分。
 
 通过统一 MCP 使用 Reader 时，先用 `cue_task` 续查原任务。网址和解析格式都参与重放匹配。`replayed: true` 表示返回已有任务，其中的结算金额属于原任务。结果过期或返回 `reader_result_unavailable` 时，先检查已保存的副本。只有确实需要重新解析时，才把同一输入上一次 MCP 终态结果的 `after_task_id` 传给 `cue_reader`。这会新建任务，可能再次扣费。
 
