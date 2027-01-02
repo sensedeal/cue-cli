@@ -17,7 +17,7 @@ The CLI includes the Reader Bridge. No separate installation is required.
 
 If `cue reader --task <ID> --no-wait --json` returns `result.availability: "local"` for a completed file, run `cue reader --task <ID>` on the original device with the same account to retrieve the content without uploading again.
 
-Save the content or download the file when it is ready. If `result.availability` is `expired`, checking the original task will not restore the content. Check for a saved copy first. Submitting the source again may incur another charge.
+Save URL results as soon as they are ready. The temporary content cache lasts at most 10 minutes. Polling and network delays can shorten the retrieval window. Keep the task ID for billing queries. If `result.availability` is `expired`, checking the original task will not restore the content. Check for a saved copy first. Submitting the source again may incur another charge.
 
 With the unified MCP server, use `cue_task` to check the original task. Replay matching includes both the URL and the requested detail level. When `replayed: true`, the settled amount belongs to the original task. If the content has expired or you see `reader_result_unavailable`, check your saved copy first. Only to request a fresh parse, pass the `after_task_id` from the previous terminal MCP result for the same input to `cue_reader`. This starts a new task and may incur another charge.
 
